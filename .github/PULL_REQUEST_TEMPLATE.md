@@ -1,17 +1,17 @@
 ## 관련 이슈
 Closes #
-Jira: ZEV-
+Jira: JEV-
 
 ## 변경 사항
 <!-- 무엇을, 왜 변경했는지 -->
-- 
+-
 
 ## 테스트
 <!-- 어떻게 검증했는지 (실행 명령, 확인한 시나리오 등) -->
-- 
+-
 
 ## 체크리스트
-- [ ] 커밋 메시지가 `type(scope): subject (#이슈번호, ZEV-번호)` 컨벤션을 따른다
+- [ ] 커밋 메시지가 `type(scope): subject (#이슈번호, JEV-번호)` 컨벤션을 따른다
 - [ ] 로컬에서 동작을 확인했다
 - [ ] 필요한 경우 문서(Confluence/README)를 갱신했다
 - [ ] 패키지(의존성)를 바꿨다면 아래 참고 사항에 "패키지 업데이트 필요"와 실행할 명령을 적었다
@@ -19,7 +19,7 @@ Jira: ZEV-
 ## 참고 사항
 <!-- 리뷰어가 알아야 할 내용, API/화면 변경 스크린샷 등 (없으면 삭제) -->
 <!-- 패키지를 바꿨다면 머지 후 팀원이 실행할 명령을 적는다.
-  - ZevRa-Client: 패키지 업데이트 필요: `npm ci`
-  - ZevRa-Server: 패키지 업데이트 필요: `./gradlew build` (IDE는 Gradle 새로고침)
-  - ZevRA-AI: 패키지 업데이트 필요: `uv pip sync requirements.txt` (또는 `uv sync`)
+- JevRa-Client: 패키지 업데이트 필요: `npm ci`
+- JevRa-Server: 패키지 업데이트 필요: `./gradlew build` (IDE는 Gradle 새로고침)
+- JevRA-AI: 패키지 업데이트 필요: `uv pip sync requirements.txt` (또는 `uv sync`)
 -->

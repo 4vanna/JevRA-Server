@@ -1,0 +1,81 @@
+name: ✨ 기능 요청
+description: 새로운 기능 추가 또는 기존 기능 개선
+title: 'feat(scope): '
+labels:
+- feat
+body:
+- type: markdown
+  attributes:
+    value: |-
+      > 이슈를 등록하면 자동으로 처리돼요.
+      >
+      > 🎫 **Jira 티켓 생성** → 🌿 **브랜치 생성** (`feat/JEV-번호-브랜치명`) → 🔖 제목 끝에 `(JEV-번호)` 추가
+      >
+      > 이미 Jira 티켓이 있다면 제목 끝에 `(JEV-번호)`를 직접 적어 주세요. 자동 생성은 건너뛰어요.
+- type: dropdown
+  id: issue_type
+  attributes:
+    label: ⚡ 이슈 유형
+    description: Jira 이슈 유형을 선택해 주세요
+    options:
+    - 작업
+    - 스토리
+    default: 1
+  validations:
+    required: true
+- type: input
+  id: epic
+  attributes:
+    label: 🎟️ 상위 에픽
+    description: 상위 에픽의 Jira 키를 입력해 주세요 (없으면 비워 두세요)
+    placeholder: JEV-13
+- type: dropdown
+  id: labels
+  attributes:
+    label: 🏷️ 레이블
+    description: 이슈와 관련된 레이블을 선택해 주세요 (여러 개 선택 가능)
+    multiple: true
+    options:
+    - be
+    - server
+    - profile
+    - entity
+    - graph
+    - search
+    - review
+    - auth
+    - infra
+    - db
+    - docs
+    default: 0
+- type: input
+  id: branch
+  attributes:
+    label: 🌿 브랜치명
+    description: 영문 소문자와 하이픈으로 입력해 주세요 → `feat/JEV-번호-브랜치명`
+    placeholder: graph-api
+  validations:
+    required: true
+- type: textarea
+  id: overview
+  attributes:
+    label: 📌 이슈 설명
+    description: 어떤 기능인지, 왜 필요한지 간단히 설명해 주세요. 관련 요구사항(FR-01 등)도 함께 적어 주세요
+    placeholder: 사용자가 로그인할 때 필요한 인증 기능을 제공한다
+  validations:
+    required: true
+- type: textarea
+  id: tasks
+  attributes:
+    label: ✅ 작업 목록
+    value: "- [ ] \n- [ ] \n"
+- type: textarea
+  id: done
+  attributes:
+    label: 🎯 완료 조건
+    description: 이 이슈가 끝났다고 판단할 수 있는 기준
+- type: textarea
+  id: refs
+  attributes:
+    label: 🔗 참고 자료
+    description: 관련 문서(Confluence), 선행 이슈, 스크린샷, 링크 등
