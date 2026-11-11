@@ -1,0 +1,90 @@
+name: 🐞 버그 리포트
+description: 의도와 다르게 동작하는 문제 보고
+title: 'fix(scope): '
+labels:
+- fix
+body:
+- type: markdown
+  attributes:
+    value: |-
+      > 이슈를 등록하면 자동으로 처리돼요.
+      >
+      > 🎫 **Jira 티켓 생성** → 🌿 **브랜치 생성** (`fix/JEV-번호-브랜치명`) → 🔖 제목 끝에 `(JEV-번호)` 추가
+      >
+      > 이미 Jira 티켓이 있다면 제목 끝에 `(JEV-번호)`를 직접 적어 주세요. 자동 생성은 건너뛰어요.
+- type: dropdown
+  id: issue_type
+  attributes:
+    label: ⚡ 이슈 유형
+    description: Jira 이슈 유형을 선택해 주세요
+    options:
+    - 작업
+    - 스토리
+    default: 0
+  validations:
+    required: true
+- type: input
+  id: epic
+  attributes:
+    label: 🎟️ 상위 에픽
+    description: 상위 에픽의 Jira 키를 입력해 주세요 (없으면 비워 두세요)
+    placeholder: JEV-13
+- type: dropdown
+  id: labels
+  attributes:
+    label: 🏷️ 레이블
+    description: 이슈와 관련된 레이블을 선택해 주세요 (여러 개 선택 가능)
+    multiple: true
+    options:
+    - be
+    - server
+    - profile
+    - entity
+    - graph
+    - search
+    - review
+    - auth
+    - infra
+    - db
+    - docs
+    default: 0
+- type: input
+  id: branch
+  attributes:
+    label: 🌿 브랜치명
+    description: 영문 소문자와 하이픈으로 입력해 주세요 → `fix/JEV-번호-브랜치명`
+    placeholder: entity-query-bug
+  validations:
+    required: true
+- type: textarea
+  id: problem
+  attributes:
+    label: 📌 문제 설명
+    description: 어떤 문제가 발생하는지 설명해 주세요
+  validations:
+    required: true
+- type: textarea
+  id: repro
+  attributes:
+    label: 🔁 재현 방법
+    value: "1. \n2. \n3. \n"
+- type: textarea
+  id: expected
+  attributes:
+    label: 💡 기대 동작
+    description: 원래 어떻게 동작해야 하는지
+- type: textarea
+  id: actual
+  attributes:
+    label: 💥 실제 동작
+    description: 실제로 어떻게 동작하는지, 에러 메시지나 로그 포함
+- type: textarea
+  id: env
+  attributes:
+    label: 🖥️ 환경
+    value: "- OS: \n- 버전/브랜치: \n"
+- type: textarea
+  id: refs
+  attributes:
+    label: 🔗 참고 자료
+    description: 스크린샷, 로그, 관련 파일 경로 등
