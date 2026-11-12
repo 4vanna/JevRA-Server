@@ -1,0 +1,165 @@
+name: Jira - Create issue
+
+on:
+  issues:
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: 'Issue number (0 verifies Jira credentials only)'
+        required: true
+        default: '0'
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: jira-create-${{ github.repository }}-${{ github.event.issue.number || inputs.issue_number || 'check' }}
+  cancel-in-progress: false
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          JIRA_BASE: https://jevra.atlassian.net
+          SUMMARY_PREFIX: '[BE] '
+          JIRA_LABEL: be
+          BASE_BRANCH: develop
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const env = process.env;
+            const number = Number(context.payload.inputs?.issue_number ?? context.payload.issue?.number ?? 0);
+            const marker = '<!-- jevra-jira-link -->';
+            const keyRe = /\bJEV-\d+\b/;
+            const jiraReady = Boolean(env.JIRA_EMAIL && env.JIRA_API_TOKEN);
+            const jira = async (method, path, body) => {
+              if (!jiraReady) throw new Error('JIRA_EMAIL / JIRA_API_TOKEN secrets are missing.');
+              const response = await fetch(`${env.JIRA_BASE}/rest/api/3${path}`, {
+                method,
+                headers: {
+                  Authorization: 'Basic ' + Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString('base64'),
+                  Accept: 'application/json', 'Content-Type': 'application/json',
+                },
+                body: body === undefined ? undefined : JSON.stringify(body),
+              });
+              if (!response.ok) throw new Error(`Jira ${method} ${path.split('?')[0]}: HTTP ${response.status}`);
+              const text = await response.text();
+              return text ? JSON.parse(text) : {};
+            };
+            if (!number) {
+              await jira('GET', '/project/JEV');
+              core.info('Jira credentials and project access verified; no issue was created.');
+              return;
+            }
+            // Read the current issue, rather than the stale event payload, on every retry.
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: number });
+            if (issue.pull_request || issue.state !== 'open') return;
+            const sections = (issue.body || '').split(/^### /m).slice(1).map(section => {
+              const nl = section.indexOf('\n');
+              return {
+                label: (nl < 0 ? section : section.slice(0, nl)).replace(/^[^\p{L}\p{N}]+/u, '').trim(),
+                value: (nl < 0 ? '' : section.slice(nl + 1).trim()).replace(/^_No response_$/, ''),
+              };
+            });
+            const field = label => sections.find(s => s.label === label)?.value || '';
+            // Legacy Jira-imported issues have no branch field and are not implementation requests.
+            if (!field('브랜치명')) {
+              core.info('No issue-form branch field; skipping legacy/imported issue.');
+              return;
+            }
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
+            const botComments = comments.filter(c => c.user?.login === 'github-actions[bot]');
+            let key = issue.title.match(keyRe)?.[0];
+            const previous = botComments.find(c => c.body.includes(marker)) || botComments.find(c => /\| Jira \| \[JEV-\d+\]/.test(c.body));
+            if (!key && previous) key = previous.body.match(/\| Jira \| \[(JEV-\d+)\]/)?.[1];
+            const post = async body => {
+              const marked = `${marker}\n${body}`;
+              if (previous) {
+                if (previous.body !== marked) await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body: marked });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: number, body: marked });
+              }
+            };
+            const TYPES = ['feat', 'fix', 'docs', 'chore', 'refactor', 'style', 'test', 'perf'];
+            const match = issue.title.match(/^(\w+)(?:\(([^)]*)\))?!?:\s*(.+)$/);
+            const type = match && TYPES.includes(match[1]) ? match[1] : ((issue.labels || []).map(l => l.name).find(x => TYPES.includes(x)) || 'chore');
+            const scope = match?.[2] && match[2] !== 'scope' ? match[2].trim() : '';
+            const subject = (match ? match[3] : issue.title).replace(/\s*\(JEV-\d+\)\s*$/, '').trim();
+            const slug = field('브랜치명').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || `issue-${number}`;
+            const epic = field('상위 에픽').match(keyRe)?.[0];
+            const jiraType = field('이슈 유형') || (type === 'feat' ? '스토리' : '작업');
+            try {
+              if (!key) {
+                // The stable source label recovers a successful Jira POST after a later step fails.
+                const sourceLabel = `github-${repo.toLowerCase()}-${number}`;
+                const search = await jira('POST', '/search/jql', {
+                  jql: `project = JEV AND labels = "${sourceLabel}"`, fields: ['summary'], maxResults: 2,
+                });
+                if (search.issues?.length > 1) throw new Error('Multiple Jira tickets reference this GitHub issue; manual review required.');
+                key = search.issues?.[0]?.key;
+                if (!key) {
+                  const para = text => ({ type: 'paragraph', content: text ? [{ type: 'text', text }] : [] });
+                  const heading = text => ({ type: 'heading', attrs: { level: 3 }, content: [{ type: 'text', text }] });
+                  const excluded = ['이슈 유형', '상위 에픽', '레이블', '브랜치명'];
+                  const picked = field('레이블').split(',').map(s => s.trim()).filter(Boolean);
+                  const labels = [...new Set([env.JIRA_LABEL, ...picked, type, scope, sourceLabel, 'github-linked', 'github-origin'].filter(Boolean).map(s => s.replace(/\s+/g, '-')))];
+                  const fields = {
+                    project: { key: 'JEV' }, issuetype: { name: jiraType },
+                    summary: `${env.SUMMARY_PREFIX}${subject}`.slice(0, 250), labels,
+                    description: { type: 'doc', version: 1, content: [
+                      ...sections.filter(s => !excluded.includes(s.label) && s.value).flatMap(s => [heading(s.label), ...s.value.split(/\n{2,}/).map(para)]),
+                      heading('GitHub'), { type: 'paragraph', content: [{ type: 'text', text: `${owner}/${repo}#${number}`, marks: [{ type: 'link', attrs: { href: issue.html_url } }] }] },
+                    ] },
+                  };
+                  if (epic) fields.parent = { key: epic };
+                  const created = await jira('POST', '/issue', { fields, properties: [{ key: 'jevraGithubIssue', value: { number, repository: `${owner}/${repo}`, url: issue.html_url } }] });
+                  key = created.key;
+                }
+              } else if (jiraReady) {
+                // A key supplied by a person must resolve before it is advertised as a Jira link.
+                await jira('GET', `/issue/${key}?fields=summary`);
+              }
+              if (!keyRe.test(issue.title)) {
+                await github.rest.issues.update({ owner, repo, issue_number: number, title: `${issue.title} (${key})` });
+              }
+              if (jiraReady) {
+                try {
+                  await jira('POST', `/issue/${key}/remotelink`, { globalId: `github:${owner}/${repo}:${number}`, object: { url: issue.html_url, title: `GitHub ${owner}/${repo}#${number}` } });
+                } catch (error) { core.warning(error.message); }
+              }
+              const branch = `${type}/${key}-${slug}`;
+              let branchNote = `\`${branch}\` (from \`${env.BASE_BRANCH}\`)`;
+              try {
+                try { await github.rest.git.getRef({ owner, repo, ref: `heads/${branch}` }); }
+                catch (error) {
+                  if (error.status !== 404) throw error;
+                  const { data: base } = await github.rest.git.getRef({ owner, repo, ref: `heads/${env.BASE_BRANCH}` });
+                  await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${branch}`, sha: base.object.sha });
+                }
+              } catch (error) {
+                branchNote = `\`${branch}\` — 자동 생성 실패; 직접 생성해 주세요.`;
+                core.warning(`Branch creation: ${error.status || 'unknown error'}`);
+              }
+              const prTitle = `${type}${scope ? `(${scope})` : ''}: ${subject} (#${number}, ${key})`;
+              const lines = [
+                `| Jira | [${key}](${env.JIRA_BASE}/browse/${key}) |`, '|---|---|',
+                `| 유형 | ${jiraType}${epic ? ` · 상위 에픽 [${epic}](${env.JIRA_BASE}/browse/${epic})` : ''} |`,
+                `| 브랜치 | ${branchNote} |`, `| 커밋·PR 제목 | \`${prTitle}\` |`, '',
+                '```bash', `git fetch origin && git switch ${branch}`, '```',
+                `PR 본문에 \`Closes #${number}\`를 넣으면 기본 브랜치에 병합될 때 이 이슈가 닫히고 Jira 티켓이 완료로 바뀝니다.`,
+              ];
+              if (!jiraReady) lines.push('', '⚠️ 기존 Jira 키를 연결했습니다. Jira 완료 동기화를 위해 저장소 Actions secrets의 JIRA_EMAIL / JIRA_API_TOKEN 등록이 필요합니다.');
+              await post(lines.join('\n'));
+            } catch (error) {
+              const linked = key ? `Jira [${key}](${env.JIRA_BASE}/browse/${key})는 유지됩니다. ` : '';
+              await post(`${linked}자동 연결을 완료하지 못했습니다.\n\n${jiraReady ? `오류: ${error.message}` : '저장소 Actions secrets에 JIRA_EMAIL / JIRA_API_TOKEN이 없습니다.'}\n\n설정을 확인한 뒤 Actions → Jira - Create issue → Run workflow에서 이슈 번호 ${number}을 입력해 다시 실행해 주세요.`);
+              core.setFailed(error.message);
+            }
