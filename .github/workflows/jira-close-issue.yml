@@ -1,0 +1,67 @@
+name: Jira - Close issue
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: jira-close-${{ github.repository }}-${{ github.event.issue.number || inputs.issue_number || 'check' }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@v7
+        env:
+          JIRA_BASE: https://jevra.atlassian.net
+          SUMMARY_PREFIX: '[BE] '
+          JIRA_LABEL: be
+          BASE_BRANCH: develop
+          JIRA_EMAIL: ${{ secrets.JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: context.payload.issue.number });
+            if (issue.pull_request || issue.state !== 'closed' || issue.state_reason !== 'completed') return;
+            const key = issue.title.match(/\bJEV-\d+\b/)?.[0];
+            if (!key) return;
+            const env = process.env;
+            const marker = '<!-- jevra-jira-close -->';
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 });
+            const previous = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body.includes(marker));
+            const post = async body => {
+              const text = `${marker}\n${body}`;
+              if (previous) {
+                if (previous.body !== text) await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body: text });
+              } else await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: text });
+            };
+            try {
+              if (!env.JIRA_EMAIL || !env.JIRA_API_TOKEN) throw new Error('JIRA_EMAIL / JIRA_API_TOKEN secrets are missing.');
+              const jira = async (method, path, body) => {
+                const response = await fetch(`${env.JIRA_BASE}/rest/api/3${path}`, {
+                  method, headers: {
+                    Authorization: 'Basic ' + Buffer.from(`${env.JIRA_EMAIL}:${env.JIRA_API_TOKEN}`).toString('base64'),
+                    Accept: 'application/json', 'Content-Type': 'application/json',
+                  }, body: body === undefined ? undefined : JSON.stringify(body),
+                });
+                if (!response.ok) throw new Error(`Jira ${method} ${path}: HTTP ${response.status}`);
+                const text = await response.text();
+                return text ? JSON.parse(text) : {};
+              };
+              const current = await jira('GET', `/issue/${key}?fields=status`);
+              if (current.fields.status.statusCategory.key === 'done') return;
+              const { transitions } = await jira('GET', `/issue/${key}/transitions`);
+              const done = transitions.find(t => t.to?.statusCategory?.key === 'done');
+              if (!done) throw new Error('No transition to a Done status is available.');
+              await jira('POST', `/issue/${key}/transitions`, { transition: { id: done.id } });
+              await post(`Jira [${key}](${env.JIRA_BASE}/browse/${key}) 상태를 **${done.to.name}**(으)로 변경했습니다.`);
+            } catch (error) {
+              await post(`Jira [${key}](${env.JIRA_BASE}/browse/${key}) 완료 동기화 실패: ${error.message}\n\nActions secrets와 Jira 전환 권한을 확인한 뒤 실패한 실행을 다시 실행해 주세요.`);
+              core.setFailed(error.message);
+            }
