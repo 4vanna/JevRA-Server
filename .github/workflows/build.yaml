@@ -38,3 +38,48 @@ jobs:
           push: true
           platforms: linux/amd64
           tags: ${{ env.REGISTRY }}/${{ env.PROJECT }}/backend:${{ github.sha }}
+
+      - name: Checkout Infra repository
+        uses: actions/checkout@v4
+        with:
+          repository: 4vanna/JevRA-Infra
+          ref: develop
+          token: ${{ secrets.MANIFEST_TOKEN }}
+          path: manifests
+
+      - name: Update backend image tag
+        working-directory: manifests
+        env:
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          # 백엔드 배포 설정이 있는지 확인
+          test -f base/backend.yaml
+
+          # 배포 설정 수정 도구 다운로드
+          TOOL_DIR=$(mktemp -d)
+          curl -fsSL \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.4.3/kustomize_v5.4.3_linux_amd64.tar.gz \
+            -o "$TOOL_DIR/kustomize.tar.gz"
+          tar -xzf "$TOOL_DIR/kustomize.tar.gz" -C "$TOOL_DIR"
+
+          # 실행할 백엔드 이미지 버전 변경
+          cd base
+          "$TOOL_DIR/kustomize" edit set image \
+            "$REGISTRY/$PROJECT/backend=$REGISTRY/$PROJECT/backend:$IMAGE_TAG"
+          "$TOOL_DIR/kustomize" build . > /dev/null
+          cd ..
+
+          # 변경한 파일을 Infra 저장소에 커밋하고 push
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add base/kustomization.yaml
+
+          if git diff --cached --quiet; then
+            echo "이미 같은 이미지 태그입니다."
+            exit 0
+          fi
+
+          git commit -m "chore(deploy): update backend image to $IMAGE_TAG"
+          git push origin HEAD:develop
