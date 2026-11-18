@@ -46,6 +46,9 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | 변수 | 기본값 | 용도 |
 |---|---|---|
 | SERVER_PORT | 8080 | 서버 실행 포트 |
+| JWT_SECRET | 없음 (필수) | Access 토큰 서명 키. 32바이트 이상 |
+| GOOGLE_CLIENT_IDS | 빈 값 | Google OAuth 클라이언트 ID (쉼표 구분). 비우면 Google 로그인 비활성 |
+| CORS_ALLOWED_ORIGINS | app://jevra,http://localhost:5173 | API 호출을 허용할 출처 (쉼표 구분) |
 
 포트 변경 예시:
 
@@ -106,3 +109,67 @@ docker rm jevra-be-check
 
 현재 검증 범위는 기본 서버 기동과 HTTP 응답이며,
 DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
+
+## 인증 API
+
+이메일·비밀번호 가입/로그인과 Google 로그인을 지원합니다.
+로그인에 성공하면 Access 토큰(JWT, 30분)과 Refresh 토큰(14일)을 발급합니다.
+
+| 메서드 | 경로 | 인증 | 설명 |
+|---|---|---|---|
+| POST | /api/auth/signup | 없음 | 회원가입 `{email, password, name, role}` (role: PM, HR, TEAM_LEAD) |
+| POST | /api/auth/login | 없음 | 로그인 `{email, password}` |
+| POST | /api/auth/google | 없음 | Google 로그인 `{idToken, role?}` |
+| POST | /api/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
+| POST | /api/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
+| GET | /api/users/me | Bearer | 내 정보 |
+
+로그인·가입·재발급 응답:
+
+```json
+{
+  "accessToken": "eyJ...",
+  "tokenType": "Bearer",
+  "expiresIn": 1800,
+  "refreshToken": "랜덤 문자열",
+  "user": {"id": 1, "email": "pm@example.com", "name": "홍길동", "role": "PM"}
+}
+```
+
+- 보호된 API는 `Authorization: Bearer {accessToken}` 헤더로 호출합니다.
+- Access 토큰이 만료되면(401) `/api/auth/refresh`로 새 토큰을 받습니다. Refresh 토큰은 한 번만 쓸 수 있으며, 응답의 새 Refresh 토큰으로 교체합니다.
+- 이미 쓴 Refresh 토큰이 다시 들어오면 탈취로 보고 그 사용자의 Refresh 토큰을 모두 폐기합니다.
+- Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD` 권한으로 바뀝니다.
+
+### Google 로그인 흐름
+
+1. Electron 앱이 시스템 브라우저로 Google 로그인을 열고(데스크톱 앱 OAuth 클라이언트, PKCE) ID 토큰을 받습니다.
+2. 앱이 ID 토큰을 `/api/auth/google`로 보냅니다.
+3. 서버는 Google 공개키로 서명, 발급자, 대상(aud = GOOGLE_CLIENT_IDS), 만료, 이메일 인증 여부를 확인합니다.
+4. 처음 로그인이면 계정을 만들고(role 미지정 시 PM), 같은 이메일로 가입한 계정이 있으면 Google 계정을 연결합니다.
+
+### 역할별 API 제한
+
+API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
+
+```java
+@PreAuthorize("hasRole('HR')")                      // HR만
+@PreAuthorize("hasAnyRole('PM', 'TEAM_LEAD')")      // PM, 팀장
+```
+
+허용되지 않은 역할로 호출하면 403, 토큰이 없거나 잘못되면 401을 응답합니다.
+
+### 역할 추가 방법
+
+1. `user/Role.java`에 역할 값을 추가합니다. DB(`users.role`은 문자열)와 토큰 발급 코드는 수정하지 않습니다.
+2. 새 역할이 써야 하는 API의 `@PreAuthorize`에 역할을 추가합니다.
+3. Client의 가입 화면 역할 선택지와 역할별 화면 분기에 반영합니다.
+
+현재는 한 사용자당 역할이 1개입니다. 한 사용자가 여러 역할을 가져야 하면 `user_roles` 테이블과 `roles` 클레임으로 구조를 바꿔야 합니다.
+
+현재는 회원가입 시 역할을 직접 선택합니다(데모용). 권한이 큰 역할(HR, 팀장 등)은 이후 가입 시 선택을 막고 HR 또는 관리자가 부여하도록 바꿀 예정입니다.
+
+### DB 테이블
+
+서버 시작 시 `src/main/resources/schema.sql`이 실행되어 `users`, `refresh_tokens` 테이블이 없으면 생성합니다.
+
