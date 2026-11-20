@@ -13,12 +13,11 @@ public class UserRepository {
             rs.getString("email"),
             rs.getString("password_hash"),
             rs.getString("name"),
-            Role.valueOf(rs.getString("role")),
-            rs.getString("google_id")
+            Role.valueOf(rs.getString("role"))
     );
 
     private static final String COLUMNS =
-            "id, email, password_hash, name, role, google_id";
+            "id, email, password_hash, name, role";
 
     private final JdbcClient jdbcClient;
 
@@ -40,30 +39,17 @@ public class UserRepository {
                 .optional();
     }
 
-    public Optional<User> findByGoogleId(String googleId) {
-        return jdbcClient.sql("SELECT " + COLUMNS + " FROM users WHERE google_id = ?")
-                .param(googleId)
-                .query(ROW_MAPPER)
-                .optional();
-    }
-
     /**
      * 사용자를 저장하고 저장된 행을 다시 읽어 돌려준다.
      * 이메일이 이미 있으면 DuplicateKeyException이 발생한다.
      */
-    public User insert(String email, String passwordHash, String name, Role role, String googleId) {
+    public User insert(String email, String passwordHash, String name, Role role) {
         jdbcClient.sql("""
-                        INSERT INTO users (email, password_hash, name, role, google_id)
-                        VALUES (?, ?, ?, ?, ?)
+                        INSERT INTO users (email, password_hash, name, role)
+                        VALUES (?, ?, ?, ?)
                         """)
-                .params(email, passwordHash, name, role.name(), googleId)
+                .params(email, passwordHash, name, role.name())
                 .update();
         return findByEmail(email).orElseThrow();
-    }
-
-    public void linkGoogleId(long userId, String googleId) {
-        jdbcClient.sql("UPDATE users SET google_id = ? WHERE id = ?")
-                .params(googleId, userId)
-                .update();
     }
 }
