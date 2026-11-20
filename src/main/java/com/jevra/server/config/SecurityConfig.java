@@ -40,9 +40,10 @@ public class SecurityConfig {
     private static final String[] PUBLIC_PATHS = {
             "/health",
             "/error",
+            "/api/auth/email/send-code",
+            "/api/auth/email/verify",
             "/api/auth/signup",
             "/api/auth/login",
-            "/api/auth/google",
             "/api/auth/refresh",
             "/api/auth/logout",
     };

@@ -1,0 +1,10 @@
+package com.jevra.server.auth.dto;
+
+import jakarta.validation.constraints.Email;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record EmailCodeSendRequest(
+        @NotBlank @Email @Size(max = 255) String email
+) {
+}

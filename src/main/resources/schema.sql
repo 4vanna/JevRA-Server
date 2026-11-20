@@ -7,7 +7,6 @@ CREATE TABLE IF NOT EXISTS users (
     password_hash VARCHAR(100),
     name          VARCHAR(100) NOT NULL,
     role          VARCHAR(20)  NOT NULL,
-    google_id     VARCHAR(255) UNIQUE,
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -21,3 +20,13 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
 );
 
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens (user_id);
+
+-- 회원가입 이메일 인증코드. 이메일당 한 행, 코드는 SHA-256 해시로 저장한다.
+CREATE TABLE IF NOT EXISTS email_verifications (
+    email       VARCHAR(255) PRIMARY KEY,
+    code_hash   VARCHAR(64)  NOT NULL,
+    expires_at  TIMESTAMP    NOT NULL,
+    attempts    INT          NOT NULL DEFAULT 0,
+    verified_at TIMESTAMP,
+    sent_at     TIMESTAMP    NOT NULL
+);
