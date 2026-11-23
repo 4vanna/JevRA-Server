@@ -46,6 +46,8 @@ public class SecurityConfig {
             "/api/auth/login",
             "/api/auth/refresh",
             "/api/auth/logout",
+            "/api/v1/auth/login",
+            "/api/v1/auth/logout",
     };
 
     @Bean

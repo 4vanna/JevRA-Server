@@ -1,0 +1,39 @@
+package com.jevra.server.controller;
+
+import com.jevra.server.dto.GraphData;
+import com.jevra.server.dto.GraphNodeDetailResponse;
+import com.jevra.server.service.GraphBrowseService;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+
+@Validated
+@RestController
+@RequestMapping("/api/v1/graph")
+public class GraphBrowseController {
+    private final GraphBrowseService service;
+
+    public GraphBrowseController(GraphBrowseService service) {
+        this.service = service;
+    }
+
+    @GetMapping
+    public GraphData browse(
+            @RequestParam(required = false) String nodeId,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(500) int limit) {
+        return service.browse(nodeId, limit);
+    }
+
+    @GetMapping("/nodes/{nodeId}")
+    public GraphNodeDetailResponse detail(
+            @PathVariable @NotBlank String nodeId,
+            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit) {
+        return service.detail(nodeId, limit);
+    }
+}
