@@ -1,0 +1,72 @@
+MATCH (employee)
+WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
+  AND coalesce(employee.employeeId, employee.id) IS NOT NULL
+  AND ($minCareerYears IS NULL
+       OR coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears, 0) >= $minCareerYears)
+  AND (
+      size($skillIds) = 0
+      OR ($skillMatch = 'all' AND all(skillId IN $skillIds WHERE
+          EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(skill)
+              WHERE toString(coalesce(skill.skillId, skill.id)) = skillId
+          }
+          OR EXISTS {
+              MATCH (employee)-[participation:PARTICIPATED_IN]->()
+              WHERE skillId IN coalesce(participation.skillIds, [])
+          }))
+      OR ($skillMatch = 'any' AND any(skillId IN $skillIds WHERE
+          EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(skill)
+              WHERE toString(coalesce(skill.skillId, skill.id)) = skillId
+          }
+          OR EXISTS {
+              MATCH (employee)-[participation:PARTICIPATED_IN]->()
+              WHERE skillId IN coalesce(participation.skillIds, [])
+          }))
+  )
+  AND (
+      size($memberSkillIds) = 0
+      OR ($skillMatch = 'all' AND all(memberSkillId IN $memberSkillIds WHERE EXISTS {
+          MATCH (employee)-[:HAS_SKILL]->(skill)
+          WHERE toString(coalesce(skill.memberSkillId, skill.id)) = memberSkillId
+      }))
+      OR ($skillMatch = 'any' AND any(memberSkillId IN $memberSkillIds WHERE EXISTS {
+          MATCH (employee)-[:HAS_SKILL]->(skill)
+          WHERE toString(coalesce(skill.memberSkillId, skill.id)) = memberSkillId
+      }))
+  )
+  AND all(certificationId IN $certificationIds
+          WHERE certificationId IN coalesce(employee.certificationIds, []))
+  AND all(jobId IN $jobIds WHERE jobId IN coalesce(employee.jobIds, []))
+  AND all(skillsetId IN $skillsetIds WHERE skillsetId IN coalesce(employee.skillsetIds, []))
+  AND all(jobGradeId IN $jobGradeIds WHERE jobGradeId IN coalesce(employee.jobGradeIds, []))
+  AND all(teamId IN $teamIds WHERE teamId IN coalesce(employee.teamIds, []))
+  AND (
+      (size($roleIds) = 0 AND size($domainIds) = 0 AND size($clientIds) = 0
+       AND size($projectIds) = 0 AND $periodFrom IS NULL AND $periodTo IS NULL)
+      OR EXISTS {
+          MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
+          WHERE (project:Project OR project:DemoProject OR project:SampleProject)
+            AND (size($roleIds) = 0
+                 OR any(roleId IN $roleIds
+                        WHERE roleId IN coalesce(participation.roleIds, participation.roles, [])))
+            AND (size($domainIds) = 0 OR toString(project.domainId) IN $domainIds)
+            AND (size($projectIds) = 0
+                 OR toString(coalesce(project.projectId, project.id)) IN $projectIds)
+            AND ($periodFrom IS NULL
+                 OR CASE WHEN participation.endDate IS NULL THEN '9999-12'
+                         ELSE substring(toString(participation.endDate), 0, 7) END >= $periodFrom)
+            AND ($periodTo IS NULL
+                 OR CASE WHEN participation.startDate IS NULL THEN '0000-01'
+                         ELSE substring(toString(participation.startDate), 0, 7) END <= $periodTo)
+            AND (size($clientIds) = 0 OR EXISTS {
+                MATCH (project)-[:FOR_CLIENT]->(client)
+                WHERE toString(coalesce(client.clientId, client.companyId, client.id)) IN $clientIds
+            })
+      }
+  )
+RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
+       employee.name AS name,
+       coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears) AS careerYears
+ORDER BY careerYears DESC, employeeId
+LIMIT $limit

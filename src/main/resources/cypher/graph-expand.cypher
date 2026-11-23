@@ -1,0 +1,49 @@
+CALL {
+    MATCH (employee)
+    WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
+      AND toString(coalesce(employee.employeeId, employee.id)) IN $employeeIds
+    RETURN employee AS root, 'Employee' AS rootType,
+           toString(coalesce(employee.employeeId, employee.id)) AS rootKey
+    UNION ALL
+    MATCH (project)
+    WHERE (project:Project OR project:DemoProject OR project:SampleProject)
+      AND toString(coalesce(project.projectId, project.id)) IN $projectIds
+    RETURN project AS root, 'Project' AS rootType,
+           toString(coalesce(project.projectId, project.id)) AS rootKey
+}
+CALL {
+    WITH root
+    OPTIONAL MATCH (root)-[relationship:HAS_SKILL|PARTICIPATED_IN|REQUIRES_SKILL|FOR_CLIENT|WORKED_WITH]-(neighbor)
+    WITH root, neighbor, relationship,
+         CASE
+             WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee THEN 'Employee'
+             WHEN neighbor:Project OR neighbor:DemoProject OR neighbor:SampleProject THEN 'Project'
+             WHEN neighbor:Skill OR neighbor:DemoSkill OR neighbor:SampleSkill THEN 'Skill'
+             WHEN neighbor:Company OR neighbor:DemoCompany OR neighbor:SampleCompany THEN 'Company'
+         END AS neighborType,
+         CASE
+             WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee
+                 THEN toString(coalesce(neighbor.employeeId, neighbor.id))
+             WHEN neighbor:Project OR neighbor:DemoProject OR neighbor:SampleProject
+                 THEN toString(coalesce(neighbor.projectId, neighbor.id))
+             WHEN neighbor:Skill OR neighbor:DemoSkill OR neighbor:SampleSkill
+                 THEN toString(coalesce(neighbor.skillId, neighbor.id))
+             WHEN neighbor:Company OR neighbor:DemoCompany OR neighbor:SampleCompany
+                 THEN toString(coalesce(neighbor.clientId, neighbor.companyId, neighbor.id))
+         END AS neighborKey
+    WITH root, neighbor, relationship, neighborType, neighborKey
+    WHERE neighborType IS NOT NULL AND neighborKey IS NOT NULL
+    RETURN DISTINCT
+           {id: neighborType + ':' + neighborKey,
+            type: neighborType,
+            label: coalesce(neighbor.name, neighborKey)} AS neighbor,
+           type(relationship) AS relationshipType,
+           startNode(relationship) = root AS outgoing
+    ORDER BY relationshipType, neighbor.id, outgoing
+    LIMIT $graphLimit
+}
+RETURN {id: rootType + ':' + rootKey,
+        type: rootType,
+        label: coalesce(root.name, rootKey)} AS root,
+       neighbor, relationshipType, outgoing
+ORDER BY root.id, relationshipType, neighbor.id, outgoing
