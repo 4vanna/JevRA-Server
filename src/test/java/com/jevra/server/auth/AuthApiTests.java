@@ -58,7 +58,7 @@ class AuthApiTests {
                 .andReturn();
         String accessToken = read(login, "$.accessToken");
 
-        mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(email))
                 .andExpect(jsonPath("$.role").value("HR"));
@@ -126,7 +126,7 @@ class AuthApiTests {
                 .andExpect(jsonPath("$.role").value("TEAM_LEAD"));
         String accessToken = read(login(email, "password123").andReturn(), "$.accessToken");
 
-        mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("TEAM_LEAD"));
     }
@@ -157,8 +157,8 @@ class AuthApiTests {
 
     @Test
     void 토큰_없이_보호된_API를_부르면_401() throws Exception {
-        mockMvc.perform(get("/api/users/me")).andExpect(status().isUnauthorized());
-        mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer invalid.token.value"))
+        mockMvc.perform(get("/api/v1/users/me")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer invalid.token.value"))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -178,7 +178,7 @@ class AuthApiTests {
     void 로그아웃하면_리프레시_토큰을_쓸수없다() throws Exception {
         String refreshToken = read(signupAndLogin(), "$.refreshToken");
 
-        mockMvc.perform(post("/api/auth/logout")
+        mockMvc.perform(post("/api/v1/auth/logout")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"refreshToken": "%s"}
@@ -190,23 +190,38 @@ class AuthApiTests {
 
     @Test
     void Electron_출처의_CORS_사전요청을_허용한다() throws Exception {
-        mockMvc.perform(options("/api/auth/login")
+        mockMvc.perform(options("/api/v1/auth/login")
                         .header(HttpHeaders.ORIGIN, "app://jevra")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "Authorization, Content-Type"))
                 .andExpect(status().isOk())
                 .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, "app://jevra"));
 
-        mockMvc.perform(options("/api/auth/login")
+        mockMvc.perform(options("/api/v1/auth/login")
                         .header(HttpHeaders.ORIGIN, "https://evil.example.com")
                         .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
                 .andExpect(status().isForbidden());
     }
 
+    @Test
+    void 기존_비버전_경로는_동작하지_않는다() throws Exception {
+        String accessToken = read(signupAndLogin(), "$.accessToken");
+
+        mockMvc.perform(post("/api/auth/login")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email": "pm@example.com", "password": "password123"}
+                                """))
+                .andExpect(status().isUnauthorized());
+
+        mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isNotFound());
+    }
+
     // ---------- 헬퍼 ----------
 
     private ResultActions sendCode(String email) throws Exception {
-        return mockMvc.perform(post("/api/auth/email/send-code")
+        return mockMvc.perform(post("/api/v1/auth/email/send-code")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"email": "%s"}
@@ -214,7 +229,7 @@ class AuthApiTests {
     }
 
     private ResultActions verify(String email, String code) throws Exception {
-        return mockMvc.perform(post("/api/auth/email/verify")
+        return mockMvc.perform(post("/api/v1/auth/email/verify")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"email": "%s", "code": "%s"}
@@ -229,7 +244,7 @@ class AuthApiTests {
     }
 
     private ResultActions signup(String email, String password, String role) throws Exception {
-        return mockMvc.perform(post("/api/auth/signup")
+        return mockMvc.perform(post("/api/v1/auth/signup")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"email": "%s", "password": "%s", "name": "테스트", "role": "%s"}
@@ -250,7 +265,7 @@ class AuthApiTests {
     }
 
     private ResultActions login(String email, String password) throws Exception {
-        return mockMvc.perform(post("/api/auth/login")
+        return mockMvc.perform(post("/api/v1/auth/login")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"email": "%s", "password": "%s"}
@@ -258,7 +273,7 @@ class AuthApiTests {
     }
 
     private ResultActions refresh(String refreshToken) throws Exception {
-        return mockMvc.perform(post("/api/auth/refresh")
+        return mockMvc.perform(post("/api/v1/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
                         {"refreshToken": "%s"}
