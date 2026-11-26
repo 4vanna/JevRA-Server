@@ -1,0 +1,190 @@
+{
+  "fileId": "file-v072-001",
+  "memberId": "V072",
+  "standardVersion": "2026-11-26.1",
+  "preprocessed": {
+    "fileId": "file-v072-001",
+    "memberId": "V072",
+    "sourceRows": [
+      {
+        "rowId": "file-v072-001:76",
+        "line": 76,
+        "section": "project",
+        "cells": {
+          "프로젝트명": "한국철도공사 '24년 실적 정산 데이터 전환 2차 구축",
+          "고객사": "철도공",
+          "역할": "PM",
+          "기술": "Spring, Kafka, 사업지원"
+        }
+      }
+    ],
+    "mentions": [
+      {
+        "mentionId": "V072:76:client:0",
+        "type": "CLIENT",
+        "rowId": "V072:76",
+        "sourceField": "client",
+        "fragmentIndex": 0,
+        "raw": "철도공",
+        "clean": "철도공",
+        "key": "철도공",
+        "attrs": {},
+        "context": {
+          "project": "한국철도공사 '24년 실적 정산 데이터 전환 2차 구축",
+          "clients": ["철도공"],
+          "domains": [],
+          "start": "2024-01-01",
+          "end": "2024-12-31",
+          "ongoing": false,
+          "durationMonths": 12,
+          "periodGroup": "RECENT_5Y"
+        }
+      }
+    ]
+  },
+  "normalized": {
+    "summary": {
+      "AUTO": 3,
+      "HR": 3,
+      "EXCLUDED": 1
+    },
+    "mentions": [
+      {
+        "mentionId": "V072:76:client:0",
+        "rowId": "V072:76",
+        "type": "CLIENT",
+        "sourceField": "client",
+        "fragmentIndex": 0,
+        "raw": "철도공",
+        "status": "AUTO",
+        "standardId": "C18",
+        "standardName": "한국철도공사",
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 0.99,
+        "by": "jev",
+        "modelVersion": "jev-1.13.0",
+        "reason": "한국철도공사 선택 (확률 0.99, 2순위 HR_REVIEW:NEW 0.01)"
+      },
+      {
+        "mentionId": "V072:76:skills:0",
+        "rowId": "V072:76",
+        "type": "SKILL",
+        "sourceField": "skills",
+        "fragmentIndex": 0,
+        "raw": "Spring",
+        "status": "AUTO",
+        "standardId": "S070",
+        "standardName": "Spring Framework",
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 1.0,
+        "by": "alias",
+        "modelVersion": null,
+        "reason": "HR 확정 별칭 재사용"
+      },
+      {
+        "mentionId": "V072:76:skills:4",
+        "rowId": "V072:76",
+        "type": "SKILL",
+        "sourceField": "skills",
+        "fragmentIndex": 4,
+        "raw": "카프카",
+        "status": "AUTO",
+        "standardId": "S443",
+        "standardName": "Apache Kafka",
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 0.91,
+        "by": "jev-retry",
+        "modelVersion": "jev-1.13.0",
+        "reason": "재질의: Apache Kafka 선택 (확률 0.91)"
+      },
+      {
+        "mentionId": "V072:76:project:0",
+        "rowId": "V072:76",
+        "type": "PROJECT",
+        "sourceField": "project",
+        "fragmentIndex": 0,
+        "raw": "한국철도공사 '24년 실적 정산 데이터 전환 2차 구축",
+        "status": "HR",
+        "standardId": null,
+        "standardName": null,
+        "hrReason": "LOW_CONFIDENCE",
+        "suggestions": [
+          {
+            "standardId": "P2357",
+            "name": "한국철도공사 2024년 실적 정산 데이터 전환 2차 구축",
+            "probability": 0.55
+          }
+        ],
+        "confidence": 0.55,
+        "by": "jev",
+        "modelVersion": "jev-1.13.0",
+        "reason": "자동 기준값 미만"
+      },
+      {
+        "mentionId": "V072:81:client:0",
+        "rowId": "V072:81",
+        "type": "CLIENT",
+        "sourceField": "client",
+        "fragmentIndex": 0,
+        "raw": "미등록신규고객사",
+        "status": "HR",
+        "standardId": null,
+        "standardName": null,
+        "hrReason": "NEW",
+        "suggestions": [],
+        "confidence": 0.88,
+        "by": "jev",
+        "modelVersion": "jev-1.13.0",
+        "reason": "표준 목록에 없는 신규 고객사"
+      },
+      {
+        "mentionId": "V072:84:role:0",
+        "rowId": "V072:84",
+        "type": "ROLE",
+        "sourceField": "role",
+        "fragmentIndex": 0,
+        "raw": "PM/PL",
+        "status": "HR",
+        "standardId": null,
+        "standardName": null,
+        "hrReason": "UNDECIDABLE",
+        "suggestions": [
+          {
+            "standardId": "R01",
+            "name": "PM",
+            "probability": 0.48
+          },
+          {
+            "standardId": "R02",
+            "name": "PL",
+            "probability": 0.44
+          }
+        ],
+        "confidence": 0.52,
+        "by": "jev",
+        "modelVersion": "jev-1.13.0",
+        "reason": "복수 역할로 단일 표준 미확정"
+      },
+      {
+        "mentionId": "V072:91:skills:0",
+        "rowId": "V072:91",
+        "type": "SKILL",
+        "sourceField": "skills",
+        "fragmentIndex": 0,
+        "raw": "사업지원",
+        "status": "EXCLUDED",
+        "standardId": null,
+        "standardName": null,
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 1.0,
+        "by": "rule",
+        "modelVersion": null,
+        "reason": "기술 칸 제외 항목"
+      }
+    ]
+  }
+}
