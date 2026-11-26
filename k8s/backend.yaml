@@ -1,8 +1,7 @@
 # skala-pg / p3-4 배포용 backend 매니페스트.
 # image 의 __IMAGE__ 는 deploy workflow 가 ECR 이미지 주소(teams/p3-4/app:backend-<sha>)로 치환한다.
 # ECR 은 노드 IAM 권한으로 pull 하므로 imagePullSecrets 를 쓰지 않는다.
-# 아래 secretKeyRef 의 Secret(rds-credentials, db-secret, jwt-secret)은 팀이 직접 만들 수 없으므로
-# 팀 프로젝트 포털에서 p3-4 Namespace 에 생성 신청해야 한다.
+# 참조 Secret: rds-credentials(운영 제공), db-secret, jwt-secret, mail-secret(팀 생성)
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -54,6 +53,20 @@ spec:
                 secretKeyRef:
                   name: jwt-secret
                   key: JWT_SECRET
+            # 회원가입 이메일 인증코드 발송 (Gmail SMTP, 앱 비밀번호)
+            - name: MAIL_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: mail-secret
+                  key: MAIL_USERNAME
+            - name: MAIL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mail-secret
+                  key: MAIL_PASSWORD
+            # 가입 허용 이메일 도메인 (쉼표 구분, 비우면 모두 허용)
+            - name: ALLOWED_EMAIL_DOMAINS
+              value: sk.com
           ports:
             - containerPort: 8080
           resources:
