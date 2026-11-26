@@ -6,7 +6,7 @@ import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.RefreshRequest;
 import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.auth.dto.TokenResponse;
-import com.jevra.server.user.UserResponse;
+import com.jevra.server.user.dto.UserResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;

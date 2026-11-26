@@ -1,4 +1,4 @@
-package com.jevra.server;
+package com.jevra.server.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;

@@ -1,6 +1,6 @@
 package com.jevra.server.auth.dto;
 
-import com.jevra.server.user.UserResponse;
+import com.jevra.server.user.dto.UserResponse;
 
 /**
  * 로그인·회원가입·토큰 재발급 응답.

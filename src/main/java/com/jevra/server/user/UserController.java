@@ -1,6 +1,7 @@
 package com.jevra.server.user;
 
 import com.jevra.server.auth.AuthException;
+import com.jevra.server.user.dto.UserResponse;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
