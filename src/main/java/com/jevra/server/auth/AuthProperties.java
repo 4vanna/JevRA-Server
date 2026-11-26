@@ -18,6 +18,8 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param verificationResendCooldown 인증코드 재발송 대기 시간. 기본 60초.
  * @param verificationMaxAttempts    인증코드 입력 허용 횟수. 기본 5회.
  * @param verifiedSignupWindow       인증 완료 후 회원가입을 마쳐야 하는 시간. 기본 30분.
+ * @param googleClientIds            Google 로그인 ID 토큰의 aud로 허용할 OAuth 클라이언트 ID.
+ *                                   환경변수 GOOGLE_CLIENT_IDS(쉼표 구분). 비우면 Google 로그인은 503.
  */
 @ConfigurationProperties(prefix = "jevra.auth")
 public record AuthProperties(
@@ -29,7 +31,8 @@ public record AuthProperties(
         Duration verificationCodeTtl,
         Duration verificationResendCooldown,
         Integer verificationMaxAttempts,
-        Duration verifiedSignupWindow
+        Duration verifiedSignupWindow,
+        List<String> googleClientIds
 ) {
 
     public AuthProperties {
@@ -55,5 +58,11 @@ public record AuthProperties(
         if (verifiedSignupWindow == null) {
             verifiedSignupWindow = Duration.ofMinutes(30);
         }
+        googleClientIds = googleClientIds == null
+                ? List.of()
+                : googleClientIds.stream()
+                        .map(String::trim)
+                        .filter(id -> !id.isEmpty())
+                        .toList();
     }
 }

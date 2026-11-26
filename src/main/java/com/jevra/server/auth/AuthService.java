@@ -1,9 +1,13 @@
 package com.jevra.server.auth;
 
 import com.jevra.server.auth.RefreshTokenRepository.StoredRefreshToken;
+import com.jevra.server.auth.dto.GoogleLoginRequest;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.auth.dto.TokenResponse;
+import com.jevra.server.auth.google.GoogleTokenVerifier;
+import com.jevra.server.auth.google.GoogleUser;
+import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
 import com.jevra.server.user.dto.UserResponse;
@@ -32,6 +36,7 @@ public class AuthService {
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenIssuer accessTokenIssuer;
     private final EmailVerificationService emailVerificationService;
+    private final GoogleTokenVerifier googleTokenVerifier;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -47,6 +52,7 @@ public class AuthService {
                        RefreshTokenRepository refreshTokenRepository,
                        AccessTokenIssuer accessTokenIssuer,
                        EmailVerificationService emailVerificationService,
+                       GoogleTokenVerifier googleTokenVerifier,
                        PasswordEncoder passwordEncoder,
                        AuthProperties properties,
                        DataSource dataSource) {
@@ -54,6 +60,7 @@ public class AuthService {
         this.refreshTokenRepository = refreshTokenRepository;
         this.accessTokenIssuer = accessTokenIssuer;
         this.emailVerificationService = emailVerificationService;
+        this.googleTokenVerifier = googleTokenVerifier;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
@@ -89,10 +96,50 @@ public class AuthService {
     private TokenResponse doLogin(LoginRequest request) {
         User user = userRepository.findByEmail(normalize(request.email()))
                 .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN));
-        if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
+        // Google로만 가입한 계정은 비밀번호가 없다.
+        if (user.passwordHash() == null || !passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
         }
         return issueTokens(user);
+    }
+
+    /**
+     * Google ID 토큰으로 로그인한다. Google이 이메일을 인증했으므로 이메일 인증코드 단계는 거치지 않는다.
+     * 1) 이미 연결된 Google 계정이면 그 사용자로 로그인
+     * 2) 같은 이메일의 기존 계정이 있으면 Google 계정을 연결
+     * 3) 둘 다 없으면 허용 도메인 검사 후 새 계정 생성 (역할을 비우면 PM)
+     */
+    public TokenResponse loginWithGoogle(GoogleLoginRequest request) {
+        // Google 공개키 조회(네트워크)는 DB 트랜잭션 밖에서 한다.
+        GoogleUser googleUser = googleTokenVerifier.verify(request.idToken());
+
+        try {
+            return tx.execute(status -> {
+                User user = userRepository.findByGoogleId(googleUser.googleId())
+                        .orElseGet(() -> linkOrCreate(googleUser, request.role()));
+                return issueTokens(user);
+            });
+        } catch (DuplicateKeyException e) {
+            // 같은 Google 계정으로 동시에 첫 로그인한 경우
+            throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 계정입니다. 다시 시도해 주세요.");
+        }
+    }
+
+    private User linkOrCreate(GoogleUser googleUser, Role requestedRole) {
+        String email = normalize(googleUser.email());
+        return userRepository.findByEmail(email)
+                .map(existing -> {
+                    if (existing.googleId() != null) {
+                        throw new AuthException(HttpStatus.CONFLICT, "다른 Google 계정과 연결된 이메일입니다.");
+                    }
+                    userRepository.linkGoogleId(existing.id(), googleUser.googleId());
+                    return userRepository.findById(existing.id()).orElseThrow();
+                })
+                .orElseGet(() -> {
+                    emailVerificationService.checkAllowedDomain(email);
+                    Role role = requestedRole != null ? requestedRole : Role.PM;
+                    return userRepository.insert(email, null, googleUser.name(), role, googleUser.googleId());
+                });
     }
 
     /**
