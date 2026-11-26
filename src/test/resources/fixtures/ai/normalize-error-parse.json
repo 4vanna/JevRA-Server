@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "PARSE_FAILED",
+    "message": "프로젝트 경력 표 형식이 손상되었습니다 (line 42).",
+    "stage": "parse"
+  }
+}

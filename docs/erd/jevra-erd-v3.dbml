@@ -1,0 +1,612 @@
+Project JevRA_v3 {
+  database_type: 'PostgreSQL'
+  Note: '''
+    JevRA v3.4 PoC 최종 ERD (기준일: 2026-11-25)
+    반영 문서 및 확정 사항:
+    - 최종 요구사항 정의서 v3.0 (FR-01~06, NFR-01~02)
+    - 데이터 정리 v3.0 & BE-AI API 스펙(docs/api/README.md) & AI 파트 수정요청(JEV-87) & BE 리뷰 반영
+    - 색상/성격 기준:
+      · 🔴 Jev 정규화 판정 대상 (JEV-87 기준 11종):
+        client, project, role, skill, certification_master, team, domain, job, job_grade, skillset, member_skill_catalog (Neo4j 투영)
+      · 🟢 고정/사전 마스터 → employee, tech_category 등
+      · 🟡 전처리만 → RDB 저장 후 챗봇 모달/상세 화면 표시
+      · ⚪ DB 저장 X → 제외
+    - standard.yml v3.0 (14개 섹션: tech_category / member_skill_catalog MS001~MS162 반영)
+    - 확정 제외 범위: P-Level 미도입, WBS Task 미도입(프로젝트 시작/종료일 기준 판별), 챗봇 세션 DB 미저장(새로고침 시 초기화), 후속 개발 5개 테이블(project_assignment, staffing_requirement, staffing_requirement_skill, skill_relation, skill_transition_case) 제외 → PoC 38테이블
+    - 물리 DDL 제약 원칙: 코드/Enum 성격 varchar(N) 컬럼은 PostgreSQL DDL 생성 시 CHECK (col IN (...)) 제약으로 허용 값을 강제함
+
+    [PoC 조회·승인 기준]
+    - 팀장: users.employee_id → team.leader_employee_id → 현재 유효한 organization_membership. 담당 직원의 프로필 전체에 같은 범위를 적용한다.
+    - 프로필은 권한 범위에서 노출한다. 검토 중인 원문을 표시할 때는 검토 상태를 표시한다. 확정 검색·그래프·가용성의 근거에는 확정된 사실만 사용한다.
+    - 기술 경험자: 현재 보유기술과 실제 개인 수행기술의 합집합, 직원별 한 번. 프로젝트 전체 사용기술만으로 개인에게 부여하지 않는다.
+    - 투입 여부: 경력기술서의 유효한 실제 참여 기간이 요청 기간과 겹치면 불가능. 충분한 일정 근거로 겹침이 없으면 가능. 월 정밀도·누락·미확정으로 판별할 수 없으면 확인 필요.
+    - HR 확정과 별칭 등록은 한 거래로 수행한다. 대상 밖은 EXCLUDED로 종결한다. 명칭 식별과 회사 공식 프로젝트 관계 승인을 구분한다.
+    - 공식 관계는 회사 표준 또는 프로젝트를 지정한 HR 승인마다 근거 한 행. 활성 근거가 하나라도 있으면 관계 하나로 조회한다. 재업로드는 공식 근거를 철회하지 않는다.
+    - 현재 숙련도 조회만 제공한다. 팀 편성·배치 확정·인력 수요·기술 전환 선례는 후속 개발로 이번 ERD에서 제외한다.
+
+    [v3.0 기준 DB 저장 제외(⚪) 항목]
+    - assignment_item.source / source_note / item_name
+    - project.period_group / coverage / skill_ids
+    - project_role.detail
+    - project_merged.merged_name
+    - project_skill.version
+  '''
+}
+
+// =========================================================
+// 1. 인증 · 조직 (NFR-02, FR-05)
+// =========================================================
+
+Table users {
+  id bigint [pk, increment]
+  email varchar(255) [not null, unique]
+  password_hash varchar(100) [not null]
+  name varchar(100) [not null]
+  role varchar(20) [not null, note: 'CHECK: HR | TEAM_LEAD | PM (Role.java 기준)']
+  employee_id text [null, unique, note: '사내 구성원 매핑 (팀장 권한 범위 판별)']
+  is_active boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table refresh_tokens {
+  id bigint [pk, increment]
+  user_id bigint [not null]
+  token_hash varchar(64) [not null, unique]
+  expires_at timestamptz [not null]
+  revoked boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+}
+
+Table email_verifications {
+  email varchar(255) [pk]
+  code_hash varchar(64) [not null]
+  expires_at timestamptz [not null]
+  attempts int [not null, default: 0]
+  verified_at timestamptz [null]
+  sent_at timestamptz [not null]
+}
+
+Table team {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^T[0-9]{3,}$) → Neo4j :Team']
+  name text [not null]
+  parent_team_id text [null]
+  leader_employee_id text [null]
+  from_year smallint [null, note: 'standard.yml team.from_year']
+  to_year smallint [null, note: 'standard.yml team.to_year (null=운영 중)']
+}
+
+Table organization_membership {
+  id text [pk, note: '발령·소속 이력 (팀장 접근 범위 기준)']
+  employee_id text [not null]
+  team_id text [not null, note: '🔴 Jev 판정 결과 (JEV-87)']
+  role_in_org varchar(50) [null]
+  start_date date [not null, note: '🟡 전처리만']
+  end_date date [null, note: '🟡 전처리만']
+  is_current boolean [not null, default: false, note: '🟡 전처리만']
+  is_primary boolean [not null, default: true]
+  decision_id text [null, note: '팀 정규화 판정 근거 (JEV-87, 시드/수동 입력 시 NULL)']
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true, note: '재업로드 시 이전 파일 단독 기원 사실 비활성화용']
+}
+
+// =========================================================
+// 2. 표준 엔티티 마스터 — 🔴 Jev 판정(11종, JEV-87) & 🟢 사전 → Neo4j 투영
+// =========================================================
+
+Table employee {
+  id text [pk, note: '🟢 구성원 ID (예: P04) → Neo4j :Employee']
+  display_name text [not null]
+  current_team_id text [null, note: '표시용 캐시. 팀장 권한은 현재 유효한 소속 이력에서 확인']
+}
+
+Table client {
+  id text [pk, note: '🔴 Jev 판정 (^C[0-9]{2,}$) → Neo4j :Client']
+  name text [not null, note: 'standard.yml client.client']
+  legal_name text [null]
+  english_abbreviation text [null]
+  group_name text [null]
+}
+
+Table project {
+  id text [pk, note: '🔴 Jev 판정 (^P[0-9]{4,}$) → Neo4j :Project']
+  name text [not null, note: '동명 프로젝트 존재(35건) → UNIQUE 제약 금지']
+  program_key text [null, note: '동일 사업군 묶음 키']
+  business_type text [not null, note: 'CHECK: 구축 | 고도화 | 운영']
+  stage text [null, note: '1차·2차 등 차수']
+  project_year int [not null]
+  contract_start_month char(7) [not null, note: 'standard.yml project.start_date (YYYY-MM) 적재 매핑']
+  contract_end_month char(7) [null, note: 'standard.yml project.end_date (YYYY-MM) 적재 매핑']
+  is_internal boolean [not null, default: false]
+}
+
+Table domain {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^D[0-9]{2,}$) → Neo4j :Domain']
+  name text [not null, unique, note: 'standard.yml domain.domain']
+}
+
+Table role {
+  id text [pk, note: '🔴 Jev 판정 (^R[0-9]{2,}$) → Neo4j :Role']
+  name text [not null, unique, note: 'standard.yml role.role']
+}
+
+Table skill {
+  id text [pk, note: '🔴 Jev 판정 (^S[0-9]{3,}$) → Neo4j :Skill']
+  name text [not null, note: 'standard.yml skill.skill']
+  kind text [not null, note: 'standard.yml skill.kind (15종 분류)']
+  korean_names jsonb [not null, default: `'[]'`, note: '운영 한글 별칭 (Seed 기본값 []; 평가 누수 방지로 가상데이터 변형표 적재 금지)']
+  vendor_skill_id text [null, note: 'Seed 기본값 NULL (출처 확정 전 미사용)']
+  owner_client_id text [null, note: 'Seed 기본값 NULL (출처 확정 전 미사용)']
+}
+
+Table tech_category {
+  id text [pk, note: '🟢 보유기술 분류 (^TC[0-9]{2,}$, standard.yml tech_category)']
+  category text [not null, unique]
+}
+
+Table tech_category_skillset {
+  tech_category_id text [pk]
+  skillset_id text [pk, note: 'standard.yml tech_category.skillsets 매핑']
+}
+
+Table member_skill_catalog {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^MS[0-9]{3,}$, MS001~MS162) — 동일 명칭도 분류별 독립 ID']
+  skill_name text [not null, note: 'standard.yml member_skill.skill (기술+업무역량 보유기술 분류표)']
+  tech_category_id text [not null, note: 'standard.yml member_skill.category → tech_category.id']
+  skill_id text [null, note: '표준 skill(S001~S530) 연결 FK (예: MS127→S070; 업무역량 전용 항목은 NULL)']
+
+  Indexes {
+    (skill_name, tech_category_id) [unique, name: 'uq_member_skill_name_category']
+  }
+}
+
+Table job {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^J[0-9]{2,}$) → Neo4j :Job']
+  name text [not null, unique, note: 'standard.yml job.job']
+  job_definition text [null, note: '🟢 직무 표준 정의']
+}
+
+Table job_grade {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^G[1-5]$) → Neo4j :JobGrade']
+  name text [not null, unique, note: 'Associate|Pro|Specialist|Expert|Master (standard.yml job_grade.job_grade)']
+  sort_order int [not null, note: 'G1~G5에서 1~5 자동 파생']
+}
+
+Table skillset {
+  id text [pk, note: '🔴 Jev 판정 (JEV-87, ^SS[0-9]{2,}$, 2자리 허용 필수) → Neo4j :Skillset']
+  job_id text [not null]
+  name text [not null, note: 'standard.yml skillset.skillset']
+  skillset_scope text [null, note: '🟢 스킬셋 표준 역할 범위']
+}
+
+Table certification_master {
+  id text [pk, note: '🔴 Jev 판정 (^CE[0-9]{3,}$) → Neo4j :Certification']
+  name text [not null]
+  cert_type text [not null, note: 'CHECK: 국가인증|국제인증|Vendor인증|기타']
+  issuer text [not null, note: '🟢 발급기관 (마스터 종속 — AI 단독 CERT_ISSUER 판정 없음)']
+}
+
+Table project_client {
+  project_id text [not null]
+  client_id text [not null]
+  relationship_kind text [not null, default: `'FINAL_CUSTOMER'`, note: 'CHECK: FINAL_CUSTOMER(표준 Seed 기본) | CONTRACTING_PARTY(프로필 행 계약 주체) → Neo4j :SERVES']
+  decision_id text [null, note: '회사 표준은 NULL. 프로필은 해당 프로젝트 관계의 HR 승인 판정 필수']
+  source_file_id text [null, note: '승인 근거 원문 파일. 재업로드 후에도 승인 이력 보존']
+  is_active boolean [not null, default: true, note: '공식 근거의 유효 여부. HR 철회 시 해당 근거만 비활성화']
+  id bigint [pk, increment, note: '공식 관계의 출처별 근거 한 건']
+  source varchar(30) [not null, note: 'SEED 또는 HR_CONFIRMED']
+
+  checks {
+    `relationship_kind IN ('FINAL_CUSTOMER', 'CONTRACTING_PARTY')`
+    `(source = 'SEED' AND decision_id IS NULL AND source_file_id IS NULL) OR (source = 'HR_CONFIRMED' AND decision_id IS NOT NULL AND decision_id <> '' AND source_file_id IS NOT NULL)`
+  }
+  Indexes {
+    (project_id, client_id, relationship_kind, `(COALESCE(decision_id, ''))`) [unique, name: 'uq_project_client_origin']
+  }
+}
+
+Table project_domain {
+  project_id text [not null]
+  domain_id text [not null, note: '→ Neo4j :IN_DOMAIN']
+  decision_id text [null, note: '회사 표준은 NULL. 프로필은 해당 프로젝트 관계의 HR 승인 판정 필수']
+  source_file_id text [null, note: '승인 근거 원문 파일. 재업로드 후에도 승인 이력 보존']
+  is_active boolean [not null, default: true, note: '공식 근거의 유효 여부. HR 철회 시 해당 근거만 비활성화']
+  id bigint [pk, increment, note: '공식 관계의 출처별 근거 한 건']
+  source varchar(30) [not null, note: 'SEED 또는 HR_CONFIRMED']
+
+  checks {
+    `(source = 'SEED' AND decision_id IS NULL AND source_file_id IS NULL) OR (source = 'HR_CONFIRMED' AND decision_id IS NOT NULL AND decision_id <> '' AND source_file_id IS NOT NULL)`
+  }
+  Indexes {
+    (project_id, domain_id, `(COALESCE(decision_id, ''))`) [unique, name: 'uq_project_domain_origin']
+  }
+}
+
+Table project_skill {
+  project_id text [not null]
+  skill_id text [not null, note: '→ Neo4j :USES_SKILL']
+  evidence jsonb [not null]
+  decision_id text [null, note: '회사 표준은 NULL. 프로필은 해당 프로젝트 관계의 HR 승인 판정 필수']
+  source_file_id text [null, note: '승인 근거 원문 파일. 재업로드 후에도 승인 이력 보존']
+  is_active boolean [not null, default: true, note: '공식 근거의 유효 여부. HR 철회 시 해당 근거만 비활성화']
+  id bigint [pk, increment, note: '공식 관계의 출처별 근거 한 건']
+  source varchar(30) [not null, note: 'SEED 또는 HR_CONFIRMED']
+
+  checks {
+    `(source = 'SEED' AND decision_id IS NULL AND source_file_id IS NULL) OR (source = 'HR_CONFIRMED' AND decision_id IS NOT NULL AND decision_id <> '' AND source_file_id IS NOT NULL)`
+  }
+  Indexes {
+    (project_id, skill_id, `(COALESCE(decision_id, ''))`) [unique, name: 'uq_project_skill_origin']
+  }
+}
+
+// =========================================================
+// 3. 경력 입력 · 정규화 · 묶음 검토(JEV-75) · 별칭
+// =========================================================
+
+Table profile_file {
+  id text [pk]
+  employee_id text [not null]
+  input_kind varchar(20) [not null, note: 'CHECK: MARKDOWN | FORM']
+  file_name text [null]
+  storage_path text [null, note: '원본 파일 저장 경로 / Object Storage Key (FORM 입력 시 NULL)']
+  sha256 varchar(64) [not null]
+  version int [not null]
+  status varchar(30) [not null, note: 'CHECK: QUEUED|PROCESSING|REVIEW_REQUIRED|COMPLETED|FAILED']
+  is_active boolean [not null, default: false]
+  uploaded_by bigint [not null]
+  uploaded_at timestamptz [not null, default: `now()`]
+
+  Indexes {
+    (employee_id, version) [unique, name: 'uq_profile_file_employee_version']
+    (employee_id, `(CASE WHEN is_active THEN TRUE END)`) [unique, name: 'uq_profile_file_active_employee', note: 'PostgreSQL partial UNIQUE index: CREATE UNIQUE INDEX uq_profile_file_active_employee ON profile_file (employee_id) WHERE is_active = true']
+    (employee_id, sha256, `(CASE WHEN status <> 'FAILED' THEN TRUE END)`) [unique, name: 'uq_profile_file_employee_sha256', note: "PostgreSQL partial UNIQUE index: CREATE UNIQUE INDEX uq_profile_file_employee_sha256 ON profile_file (employee_id, sha256) WHERE status <> 'FAILED'"]
+  }
+}
+
+Table processing_job {
+  id text [pk]
+  file_id text [not null]
+  attempt int [not null]
+  status varchar(20) [not null, note: 'CHECK: QUEUED|RUNNING|SUCCEEDED|FAILED']
+  graph_sync_status varchar(20) [not null, note: 'CHECK: NOT_REQUESTED|PENDING|RUNNING|SYNCED|FAILED|SUPERSEDED']
+  catalog_version text [null, note: 'standard.yml 버전. MVP는 비움(2026-11-25 결정), AI 응답에 버전이 오면 채움']
+  policy_version text [null, note: '정규화/판정 정책 버전. MVP는 비움(2026-11-25 결정), AI 응답에 버전이 오면 채움']
+  model_version text [null]
+  deadline_at timestamptz [not null, note: '접수 시점 + 15분 타임아웃 감시 기준']
+  graph_target_revision int [not null, default: 1]
+  graph_applied_revision int [null]
+  result_payload_sha256 varchar(64) [null, note: '최초 수락한 AI callback canonical JSON SHA-256 (동일 재수신 200 duplicate=true / 내용 상이 409 판별)']
+  failure_stage varchar(30) [null, note: 'CHECK: PARSE|PREPROCESS|JUDGE|RETRY|OUTPUT|SAVE']
+  failure_code text [null]
+  failure_message text [null]
+  failure_retryable boolean [null]
+  usage_metrics jsonb [null, note: 'AiUsageMetrics 집계 (calls, input/output tokens, cost, duration_ms)']
+  started_at timestamptz [null]
+  finished_at timestamptz [null]
+}
+
+Table source_row {
+  id text [pk]
+  file_id text [not null]
+  employee_id text [not null]
+  line int [not null]
+  section text [not null]
+  subsection text [null]
+  cells jsonb [not null]
+
+  Indexes {
+    (file_id, line) [unique, name: 'uq_source_row_file_line']
+  }
+}
+
+Table review_cluster {
+  id text [pk, note: '같은 유형·문맥의 표기를 묶어 HR이 확정하거나 대상 밖으로 제외']
+  entity_type varchar(30) [not null, note: 'CHECK: CLIENT|PROJECT|ROLE|SKILL|CERTIFICATION|TEAM|DOMAIN|JOB|JOB_GRADE|SKILLSET|MEMBER_SKILL (JEV-87 11종)']
+  cluster_key text [not null, note: '프로젝트는 고객사 문맥 포함']
+  representative_text text [not null]
+  mention_count int [not null]
+  employee_count int [not null]
+  status varchar(20) [not null, note: 'PENDING → CONFIRMED 또는 EXCLUDED. 제외는 별칭 생성 없이 검토 종료']
+  resolved_standard_id text [null, note: '다형적 표준 ID — 앱 서비스 레이어에서 entity_type별 마스터 실존 검증 필수']
+  resolved_by bigint [null]
+  resolved_at timestamptz [null]
+  version int [not null, default: 1]
+
+  Indexes {
+    (entity_type, cluster_key) [unique, name: 'uq_review_cluster_type_key']
+  }
+}
+
+Table decision_log {
+  id text [pk, note: 'append-only 판정·검토 이력']
+  job_id text [null, note: '판정을 생성한 처리 잡(processing_job.id) — 재시도 회차(attempt) 추적, HR 수동 판정은 NULL 가능']
+  source_row_id text [not null]
+  review_cluster_id text [null]
+  mention_id text [not null, note: '{canonicalSourceRowId}:{source_field}:{fragment_index} 대응']
+  source_field text [not null]
+  fragment_index int [null]
+  raw_text text [not null, note: '원문 표기(raw) 보존 — HR 검토 UI 및 별칭 승격용']
+  entity_type varchar(30) [not null, note: 'JEV-87 판정 대상 11종']
+  standard_id text [null, note: '다형적 표준 ID — 앱 서비스 레이어에서 entity_type별 마스터 실존 검증 필수']
+  status varchar(30) [not null, note: 'CHECK: AUTO_CONFIRMED|REVIEW_REQUIRED|HR_CONFIRMED|EXCLUDED']
+  hr_reason varchar(30) [null, note: 'CHECK: NEW|UNDECIDABLE|LOW_CONFIDENCE|ERROR (REVIEW_REQUIRED 세부 사유 코드)']
+  method varchar(30) [not null, note: 'CHECK: ALIAS|RULE|JEV|JEV_RETRY|ERROR|HR']
+  confidence numeric(5,4) [null]
+  initial_model_decision text [null]
+  model_version text [null]
+  candidate_ids jsonb [not null, default: `'[]'`, note: '모델 제안(suggestions) vs 검색 상위 후보 구분']
+  evidence_sentence text [null, note: 'NFR-01 판정 근거 문장 (AI 채움 기준 확정 필요)']
+  reason text [null, note: '판정/수정 사유 (AI DTO nullable 반영)']
+  actor_user_id bigint [null]
+  previous_decision_id text [null, note: '수정·되돌리기 체인']
+  is_latest boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+
+  approved_project_id text [null, note: 'HR이 공식 관계 자체를 승인한 프로젝트. 이름만 확인한 판정은 NULL. 저장 시 대상 유형·관계 종류·원문 파일을 함께 검증']
+
+  approved_client_kind text [null, note: 'HR이 확인한 고객사 관계의 종류. 이름 판정 또는 타 유형은 NULL']
+  checks {
+    `status <> 'HR_CONFIRMED' OR (method = 'HR' AND actor_user_id IS NOT NULL AND standard_id IS NOT NULL)`
+    `CASE WHEN approved_project_id IS NOT NULL AND entity_type = 'CLIENT' THEN approved_client_kind IS NOT NULL AND approved_client_kind IN ('FINAL_CUSTOMER','CONTRACTING_PARTY') ELSE approved_client_kind IS NULL END`
+    `approved_project_id IS NULL OR (status = 'HR_CONFIRMED' AND entity_type IN ('CLIENT','DOMAIN','SKILL'))`
+  }
+  Indexes {
+    (id, status, approved_project_id, standard_id, approved_client_kind) [unique, name: 'uq_decision_client_approval']
+    (id, status, approved_project_id, standard_id) [unique, name: 'uq_decision_project_approval']
+    (id, status, entity_type, standard_id) [unique, name: 'uq_decision_alias_approval']
+    (source_row_id, source_field, `(COALESCE(fragment_index, -1))`, `(CASE WHEN is_latest THEN TRUE END)`) [unique, name: 'uq_decision_log_latest', note: 'PostgreSQL partial UNIQUE: CREATE UNIQUE INDEX uq_decision_log_latest ON decision_log (source_row_id, source_field, COALESCE(fragment_index, -1)) WHERE is_latest = true']
+  }
+}
+
+Table entity_alias {
+  id text [pk]
+  entity_type varchar(30) [not null, note: 'JEV-87 판정 대상 11종']
+  standard_id text [not null, note: '다형적 표준 ID — 앱 서비스 레이어에서 entity_type별 마스터 실존 검증 필수']
+  alias_text text [not null]
+  lookup_key text [not null]
+  context_key text [not null, default: `''`]
+  source varchar(30) [not null, note: '회사 표준 SEED 또는 HR 승인 HR_CONFIRMED']
+  confidence numeric(5,4) [null]
+  decision_id text [null, note: 'HR 확정 근거 필수. SEED만 NULL']
+  cluster_id text [null]
+  is_active boolean [not null, default: true]
+  deactivated_at timestamptz [null]
+
+  checks {
+    `(source = 'SEED' AND decision_id IS NULL) OR (source = 'HR_CONFIRMED' AND decision_id IS NOT NULL)`
+  }
+  Indexes {
+    (entity_type, lookup_key, context_key, `(CASE WHEN is_active THEN TRUE END)`) [unique, name: 'uq_entity_alias_active', note: 'PostgreSQL partial UNIQUE: CREATE UNIQUE INDEX uq_entity_alias_active ON entity_alias (entity_type, lookup_key, context_key) WHERE is_active = true']
+  }
+}
+
+// =========================================================
+// 4. 직원 수행이력 & 🟡 전처리 상세 (RDB → 챗봇 모달창 표시)
+// =========================================================
+
+Table profile_career {
+  employee_id text [pk]
+  total_years numeric(4,1) [null, note: '🟡 전체 경력']
+  tenure_years numeric(4,1) [null, note: '🟡 근속연수']
+  source_row_id text [null]
+  source_file_id text [null, note: '최신 반영 출처 프로필 파일']
+}
+
+Table employee_job_skillset {
+  id text [pk, note: 'profile_job + member_job 통합 (직무는 skillset.job_id로 3NF 정규화; 불일치 규칙은 합의 안건)']
+  employee_id text [not null]
+  job_grade_id text [not null, note: '🔴 Jev 판정 (JEV-87) → Neo4j']
+  skillset_id text [not null, note: '🔴 Jev 판정 (JEV-87) → Neo4j (skillset.job_id로 직무 파생)']
+  source_kind varchar(20) [not null, default: `'MERGED'`, note: 'CHECK: PROFILE_JOB | MEMBER_JOB | MERGED (전처리 원본 표 출처 구분)']
+  level int [not null, note: '🟡 현재 Lv.1~5']
+  career_months int [null, note: '🟡 직무별 경력']
+  granted_date date [null, note: '🟡 스킬셋 부여일 (profile_job)']
+  description text [null, note: '🟡 설명 (member_job, 챗봇 모달)']
+  level_reason text [null, note: '🟡 레벨사유 (member_job, 챗봇 모달)']
+  evidence jsonb [not null, note: '병합 시 두 원문의 source_row_id와 필드별 판정 ID를 보존. 충돌은 HR 검토']
+  source_row_id text [null, note: '대표 원문 행']
+  decision_id text [null, note: '스킬셋/직무 정규화 판정 근거 (JEV-87)']
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+Table employee_assignment_item {
+  id text [pk, note: '주요 경력 수행업무 (⚪ source/source_note/item_name 제외)']
+  membership_id text [not null]
+  assignment_item text [not null, note: '🟡 수행업무·역할 텍스트 (챗봇 모달)']
+  source_row_id text [null]
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+Table participation {
+  id text [pk, note: '직원-프로젝트 수행 사실 → Neo4j :PARTICIPATED_IN']
+  employee_id text [not null]
+  project_id text [not null, note: '🔴']
+  start_date date [null, note: '직원 개인 참여 시작일']
+  end_date date [null, note: '직원 개인 참여 종료일. 월만 기재되면 end_month를 보존']
+  start_month char(7) [null]
+  end_month char(7) [null]
+  is_ongoing boolean [not null, default: false]
+  relation_type varchar(20) [not null, note: 'CHECK: DIRECT|COLLABORATION|MENTION|INFERRED']
+  achievement text [null, note: '🟡 주요성과 (챗봇 모달)']
+  source_row_id text [not null]
+  decision_id text [not null]
+  source_file_id text [null, note: '출처 프로필 파일 (하위 role/skill은 participation_id로 활성 범위 상속 — 조회 시 p.is_active = true 필수)']
+  is_active boolean [not null, default: true]
+}
+
+Table participation_role {
+  id text [pk, note: '⚪ detail 제외 (파일 출처·활성 여부는 participation.is_active 상속)']
+  participation_id text [not null]
+  role_id text [not null, note: '🔴']
+  relation_type varchar(20) [not null, default: `'DIRECT'`, note: 'CHECK: DIRECT|COLLABORATION|MENTION|INFERRED']
+  decision_id text [null]
+
+  Indexes {
+    (participation_id, role_id) [unique, name: 'uq_participation_role']
+  }
+}
+
+Table participation_skill {
+  id text [pk, note: '개인 실제 수행 기술 → Neo4j :APPLIED_SKILL (⚪ version 제외, 활성 여부는 participation.is_active 상속)']
+  participation_id text [not null]
+  skill_id text [not null, note: '🔴']
+  relation_type varchar(20) [not null, note: 'CHECK: DIRECT|COLLABORATION|MENTION|INFERRED']
+  evidence_text text [null, note: '🟡 챗봇 모달 근거 발췌']
+  confidence numeric(5,4) [null]
+  decision_id text [null]
+
+  Indexes {
+    (participation_id, skill_id) [unique, name: 'uq_participation_skill']
+  }
+}
+
+Table employee_skill {
+  employee_id text [pk]
+  member_skill_id text [pk, note: '🔴 Jev 판정 MS ID (MS001~MS162) → Neo4j :HAS_SKILL (직원·기술별 최신값 유지)']
+  proficiency varchar(20) [null, note: 'CHECK: HIGH|MEDIUM|LOW (🟡 챗봇 모달)']
+  evidence jsonb [not null]
+  decision_id text [null, note: '보유기술 정규화 판정 근거 (JEV-87)']
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+Table core_competency {
+  id text [pk, note: '노드X · RDB 저장 후 챗봇 모달/프로필 세부 표시']
+  employee_id text [not null]
+  sentence text [not null, note: '🟡 핵심역량 문장']
+  source_row_id text [null]
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+Table employee_certification {
+  id text [pk, note: '→ Neo4j :HAS_CERTIFICATION']
+  employee_id text [not null]
+  certification_id text [not null, note: '🔴']
+  acquired_date date [null, note: '🟡 취득일 (챗봇 모달)']
+  decision_id text [null]
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+
+  Indexes {
+    (employee_id, certification_id, acquired_date) [name: 'uq_employee_certification', note: 'PostgreSQL 15+ UNIQUE NULLS NOT DISTINCT (employee_id, certification_id, acquired_date)']
+  }
+}
+
+Table expert_activity {
+  id text [pk, note: '노드X · 챗봇 모달/프로필 세부 표시']
+  employee_id text [not null]
+  title text [not null, note: '🟡']
+  scope varchar(20) [null, note: 'CHECK: 사내|대외 (🟡)']
+  activity_type varchar(30) [null, note: 'CHECK: 강의|기술자문|기타 (🟡)']
+  start_date date [null, note: '🟡']
+  end_date date [null, note: '🟡']
+  description text [null, note: '🟡']
+  source_row_id text [null]
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+Table award {
+  id text [pk, note: '노드X · 챗봇 모달/프로필 세부 표시']
+  employee_id text [not null]
+  title text [not null, note: '🟡']
+  award_date date [null, note: '🟡']
+  awarded_by text [null, note: '🟡']
+  reason text [null, note: '🟡']
+  source_row_id text [null]
+  source_file_id text [null, note: '출처 프로필 파일 (재업로드 대체 시 비활성화 범위)']
+  is_active boolean [not null, default: true]
+}
+
+// =========================================================
+// RELATIONSHIPS
+// =========================================================
+
+Ref: employee.id - users.employee_id
+Ref: refresh_tokens.user_id > users.id
+Ref: team.parent_team_id > team.id
+Ref: team.leader_employee_id > employee.id
+Ref: organization_membership.employee_id > employee.id
+Ref: organization_membership.team_id > team.id
+Ref: organization_membership.decision_id > decision_log.id
+Ref: organization_membership.source_file_id > profile_file.id
+
+Ref: employee.current_team_id > team.id
+Ref: skillset.job_id > job.id
+Ref: skill.vendor_skill_id > skill.id
+Ref: skill.owner_client_id > client.id
+Ref: tech_category_skillset.tech_category_id > tech_category.id
+Ref: tech_category_skillset.skillset_id > skillset.id
+Ref: member_skill_catalog.tech_category_id > tech_category.id
+Ref: member_skill_catalog.skill_id > skill.id
+Ref: project_client.project_id > project.id
+Ref: project_client.client_id > client.id
+Ref: project_client.(decision_id, source, project_id, client_id, relationship_kind) > decision_log.(id, status, approved_project_id, standard_id, approved_client_kind)
+Ref: project_client.source_file_id > profile_file.id
+Ref: project_domain.project_id > project.id
+Ref: project_domain.domain_id > domain.id
+Ref: project_domain.(decision_id, source, project_id, domain_id) > decision_log.(id, status, approved_project_id, standard_id)
+Ref: project_domain.source_file_id > profile_file.id
+Ref: project_skill.project_id > project.id
+Ref: project_skill.skill_id > skill.id
+Ref: project_skill.(decision_id, source, project_id, skill_id) > decision_log.(id, status, approved_project_id, standard_id)
+Ref: project_skill.source_file_id > profile_file.id
+
+Ref: profile_file.employee_id > employee.id
+Ref: profile_file.uploaded_by > users.id
+Ref: processing_job.file_id > profile_file.id
+Ref: source_row.file_id > profile_file.id
+Ref: source_row.employee_id > employee.id
+Ref: review_cluster.resolved_by > users.id
+Ref: decision_log.job_id > processing_job.id
+Ref: decision_log.source_row_id > source_row.id
+Ref: decision_log.review_cluster_id > review_cluster.id
+Ref: decision_log.actor_user_id > users.id
+Ref: decision_log.previous_decision_id > decision_log.id
+Ref: decision_log.approved_project_id > project.id
+Ref: entity_alias.(decision_id, source, entity_type, standard_id) > decision_log.(id, status, entity_type, standard_id)
+Ref: entity_alias.cluster_id > review_cluster.id
+
+Ref: employee.id - profile_career.employee_id
+Ref: profile_career.source_row_id > source_row.id
+Ref: profile_career.source_file_id > profile_file.id
+Ref: employee_job_skillset.employee_id > employee.id
+Ref: employee_job_skillset.job_grade_id > job_grade.id
+Ref: employee_job_skillset.skillset_id > skillset.id
+Ref: employee_job_skillset.source_row_id > source_row.id
+Ref: employee_job_skillset.decision_id > decision_log.id
+Ref: employee_job_skillset.source_file_id > profile_file.id
+Ref: employee_assignment_item.membership_id > organization_membership.id
+Ref: employee_assignment_item.source_row_id > source_row.id
+Ref: employee_assignment_item.source_file_id > profile_file.id
+Ref: participation.employee_id > employee.id
+Ref: participation.project_id > project.id
+Ref: participation.source_row_id > source_row.id
+Ref: participation.decision_id > decision_log.id
+Ref: participation.source_file_id > profile_file.id
+Ref: participation_role.participation_id > participation.id
+Ref: participation_role.role_id > role.id
+Ref: participation_role.decision_id > decision_log.id
+Ref: participation_skill.participation_id > participation.id
+Ref: participation_skill.skill_id > skill.id
+Ref: participation_skill.decision_id > decision_log.id
+Ref: employee_skill.employee_id > employee.id
+Ref: employee_skill.member_skill_id > member_skill_catalog.id
+Ref: employee_skill.decision_id > decision_log.id
+Ref: employee_skill.source_file_id > profile_file.id
+Ref: core_competency.employee_id > employee.id
+Ref: core_competency.source_row_id > source_row.id
+Ref: core_competency.source_file_id > profile_file.id
+Ref: employee_certification.employee_id > employee.id
+Ref: employee_certification.certification_id > certification_master.id
+Ref: employee_certification.decision_id > decision_log.id
+Ref: employee_certification.source_file_id > profile_file.id
+Ref: expert_activity.employee_id > employee.id
+Ref: expert_activity.source_row_id > source_row.id
+Ref: expert_activity.source_file_id > profile_file.id
+Ref: award.employee_id > employee.id
+Ref: award.source_row_id > source_row.id
+Ref: award.source_file_id > profile_file.id

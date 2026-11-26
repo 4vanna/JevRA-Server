@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "STAGE_FAILED",
+    "message": "판정 모델 호출 중 오류가 발생했습니다.",
+    "stage": "judge"
+  }
+}
