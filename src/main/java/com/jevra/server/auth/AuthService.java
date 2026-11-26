@@ -6,7 +6,7 @@ import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.auth.dto.TokenResponse;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
-import com.jevra.server.user.UserResponse;
+import com.jevra.server.user.dto.UserResponse;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
