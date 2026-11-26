@@ -142,6 +142,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | POST | /api/v1/auth/email/verify | 없음 | 이메일 인증코드 확인 `{email, code}` |
 | POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role}` (role: PM, HR, TEAM_LEAD) |
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
+| POST | /api/v1/auth/google | 없음 | Google 로그인 `{idToken, role?}` (처음이면 계정 생성, role 생략 시 PM). `GOOGLE_CLIENT_IDS` 필요 |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
 | GET | /api/v1/users/me | Bearer | 내 정보 |

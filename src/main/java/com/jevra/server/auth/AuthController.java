@@ -2,6 +2,7 @@ package com.jevra.server.auth;
 
 import com.jevra.server.auth.dto.EmailCodeSendRequest;
 import com.jevra.server.auth.dto.EmailCodeVerifyRequest;
+import com.jevra.server.auth.dto.GoogleLoginRequest;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.RefreshRequest;
 import com.jevra.server.auth.dto.SignupRequest;
@@ -52,6 +53,12 @@ public class AuthController {
     @PostMapping("/login")
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    /** Electron 앱이 Google에서 받은 ID 토큰으로 로그인. 처음이면 계정을 만든다. */
+    @PostMapping("/google")
+    public TokenResponse google(@Valid @RequestBody GoogleLoginRequest request) {
+        return authService.loginWithGoogle(request);
     }
 
     @PostMapping("/refresh")

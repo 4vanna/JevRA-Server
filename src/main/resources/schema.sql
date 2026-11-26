@@ -19,6 +19,10 @@ CREATE TABLE IF NOT EXISTS refresh_tokens (
     created_at TIMESTAMP   NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- Google 로그인 연결 (JEV-83 이후 재도입). 기존 users 테이블에도 적용되도록 ALTER 로 추가한다.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS google_id VARCHAR(255);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_google_id ON users (google_id);
+
 CREATE INDEX IF NOT EXISTS idx_refresh_tokens_user_id ON refresh_tokens (user_id);
 
 -- 회원가입 이메일 인증코드. 이메일당 한 행, 코드는 SHA-256 해시로 저장한다.

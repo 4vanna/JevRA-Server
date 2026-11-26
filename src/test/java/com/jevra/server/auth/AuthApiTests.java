@@ -1,7 +1,9 @@
 package com.jevra.server.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.BDDMockito.given;
 import static org.mockito.BDDMockito.then;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -12,6 +14,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.jevra.server.auth.google.GoogleTokenVerifier;
+import com.jevra.server.auth.google.GoogleUser;
 import java.time.Duration;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -20,6 +24,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -36,6 +41,91 @@ class AuthApiTests {
     /** 실제 메일 대신 목을 쓰고, 보낸 코드를 꺼내 인증에 사용한다. */
     @MockitoBean
     VerificationMailSender mailSender;
+
+    /** Google 서버 없이 ID 토큰 검증 결과를 정한다. */
+    @MockitoBean
+    GoogleTokenVerifier googleTokenVerifier;
+
+    // ---------- Google 로그인 ----------
+
+    @Test
+    void Google로_처음_로그인하면_계정이_만들어지고_토큰이_발급된다() throws Exception {
+        String email = uniqueEmail();
+        givenGoogleUser("token-new", "g-" + UUID.randomUUID(), email);
+
+        MvcResult result = google("token-new", "HR")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenType").value("Bearer"))
+                .andExpect(jsonPath("$.user.email").value(email))
+                .andExpect(jsonPath("$.user.role").value("HR"))
+                .andReturn();
+
+        mockMvc.perform(get("/api/v1/users/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + read(result, "$.accessToken")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.email").value(email));
+        // Google이 인증한 이메일이므로 인증코드 메일은 보내지 않는다.
+        then(mailSender).shouldHaveNoInteractions();
+    }
+
+    @Test
+    void 같은_Google_계정으로_다시_로그인하면_같은_사용자다() throws Exception {
+        String googleId = "g-" + UUID.randomUUID();
+        givenGoogleUser("token-again", googleId, uniqueEmail());
+
+        MvcResult first = google("token-again", null).andExpect(status().isOk()).andReturn();
+        MvcResult second = google("token-again", "HR").andExpect(status().isOk()).andReturn();
+
+        Integer firstId = read(first, "$.user.id");
+        Integer secondId = read(second, "$.user.id");
+        assertThat(secondId).isEqualTo(firstId);
+        // 역할은 처음 만들 때만 정해지고, 비우면 PM이다.
+        assertThat((String) read(second, "$.user.role")).isEqualTo("PM");
+    }
+
+    @Test
+    void 이메일로_가입한_계정에_Google을_연결하면_두_방식_모두_로그인된다() throws Exception {
+        String email = uniqueEmail();
+        signupVerified(email, "password123", "TEAM_LEAD").andExpect(status().isCreated());
+        givenGoogleUser("token-link", "g-" + UUID.randomUUID(), email);
+
+        google("token-link", null)
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.role").value("TEAM_LEAD"));
+        login(email, "password123").andExpect(status().isOk());
+    }
+
+    @Test
+    void Google로만_가입한_계정은_비밀번호_로그인이_401() throws Exception {
+        String email = uniqueEmail();
+        givenGoogleUser("token-nopw", "g-" + UUID.randomUUID(), email);
+        google("token-nopw", null).andExpect(status().isOk());
+
+        login(email, "password123").andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void 허용되지_않은_도메인의_Google_계정은_가입할수없다() throws Exception {
+        givenGoogleUser("token-domain", "g-" + UUID.randomUUID(), "user-" + UUID.randomUUID() + "@other.com");
+
+        google("token-domain", null).andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void 유효하지_않은_Google_토큰이면_401() throws Exception {
+        given(googleTokenVerifier.verify("bad-token"))
+                .willThrow(new AuthException(HttpStatus.UNAUTHORIZED, "Google 토큰이 유효하지 않습니다."));
+
+        google("bad-token", null).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void idToken이_없으면_400() throws Exception {
+        mockMvc.perform(post("/api/v1/auth/google")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
 
     // ---------- 이메일 인증 ----------
 
@@ -278,6 +368,19 @@ class AuthApiTests {
                 .content("""
                         {"refreshToken": "%s"}
                         """.formatted(refreshToken)));
+    }
+
+    private void givenGoogleUser(String idToken, String googleId, String email) {
+        given(googleTokenVerifier.verify(idToken)).willReturn(new GoogleUser(googleId, email, "구글사용자"));
+    }
+
+    private ResultActions google(String idToken, String role) throws Exception {
+        String roleJson = role == null ? "null" : "\"" + role + "\"";
+        return mockMvc.perform(post("/api/v1/auth/google")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"idToken": "%s", "role": %s}
+                        """.formatted(idToken, roleJson)));
     }
 
     private static <T> T read(MvcResult result, String path) throws Exception {
