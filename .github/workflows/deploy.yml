@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          docker build --tag "$IMAGE" .
+          docker build --platform linux/amd64 --tag "$IMAGE" .
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
 
@@ -64,9 +64,10 @@ jobs:
             --name "$EKS_CLUSTER" \
             --region "$AWS_REGION" \
             --kubeconfig "$KUBECONFIG"
-          kubectl --namespace "$K8S_NAMESPACE" set image \
-            "deployment/$DEPLOYMENT_NAME" \
-            "$CONTAINER_NAME=$IMAGE"
+          # 첫 배포에도 동작하도록 set image 대신 매니페스트를 apply 한다.
+          # (Deployment 가 없으면 생성, 있으면 이미지만 교체)
+          sed "s#__IMAGE__#${IMAGE}#" k8s/backend.yaml \
+            | kubectl --namespace "$K8S_NAMESPACE" apply -f -
           kubectl --namespace "$K8S_NAMESPACE" rollout status \
             "deployment/$DEPLOYMENT_NAME" \
             --timeout=5m
