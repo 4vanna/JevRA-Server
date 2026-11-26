@@ -1,0 +1,72 @@
+name: Deploy backend
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-p3-4-backend
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-northeast-2
+  EKS_CLUSTER: skala-pg
+  K8S_NAMESPACE: p3-4
+  ECR_REPOSITORY: teams/p3-4/app
+  SERVICE_NAME: backend
+  DEPLOYMENT_NAME: backend
+  CONTAINER_NAME: backend
+
+jobs:
+  deploy:
+    runs-on:
+      group: campus-deploy
+      labels: macOS
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Configure job environment
+        run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::881490135253:role/gha-p3-4
+          role-session-name: gha-backend-${{ github.run_id }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push image
+        env:
+          ECR_REGISTRY: ${{ steps.ecr.outputs.registry }}
+          IMAGE_TAG: backend-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker build --tag "$IMAGE" .
+          docker push "$IMAGE"
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy image to EKS
+        run: |
+          set -euo pipefail
+          aws eks update-kubeconfig \
+            --name "$EKS_CLUSTER" \
+            --region "$AWS_REGION" \
+            --kubeconfig "$KUBECONFIG"
+          kubectl --namespace "$K8S_NAMESPACE" set image \
+            "deployment/$DEPLOYMENT_NAME" \
+            "$CONTAINER_NAME=$IMAGE"
+          kubectl --namespace "$K8S_NAMESPACE" rollout status \
+            "deployment/$DEPLOYMENT_NAME" \
+            --timeout=5m

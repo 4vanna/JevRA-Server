@@ -40,12 +40,12 @@ public class SecurityConfig {
     private static final String[] PUBLIC_PATHS = {
             "/health",
             "/error",
-            "/api/auth/email/send-code",
-            "/api/auth/email/verify",
-            "/api/auth/signup",
-            "/api/auth/login",
-            "/api/auth/refresh",
-            "/api/auth/logout",
+            "/api/v1/auth/email/send-code",
+            "/api/v1/auth/email/verify",
+            "/api/v1/auth/signup",
+            "/api/v1/auth/login",
+            "/api/v1/auth/refresh",
+            "/api/v1/auth/logout",
     };
 
     @Bean

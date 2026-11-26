@@ -70,3 +70,4 @@ RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
        coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears) AS careerYears
 ORDER BY careerYears DESC, employeeId
 LIMIT $limit
+

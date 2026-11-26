@@ -47,3 +47,4 @@ RETURN {id: rootType + ':' + rootKey,
         label: coalesce(root.name, rootKey)} AS root,
        neighbor, relationshipType, outgoing
 ORDER BY root.id, relationshipType, neighbor.id, outgoing
+

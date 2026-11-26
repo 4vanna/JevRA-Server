@@ -17,7 +17,9 @@ public class GraphSearchRepository {
         EMPLOYEE_DETAIL("employee-detail.cypher"),
         PROJECT_DETAIL("project-detail.cypher"),
         PROJECT_RECOMMENDATION("project-recommendation.cypher"),
-        GRAPH_EXPAND("graph-expand.cypher");
+        GRAPH_EXPAND("graph-expand.cypher"),
+        GRAPH_BROWSE("graph-browse.cypher"),
+        GRAPH_NODE_DETAIL("graph-node-detail.cypher");
 
         private final String filename;
 

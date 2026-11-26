@@ -22,3 +22,4 @@ RETURN toString(coalesce(project.projectId, project.id)) AS projectId,
            ORDER BY participant.employeeId
            LIMIT 50
        } AS participants
+

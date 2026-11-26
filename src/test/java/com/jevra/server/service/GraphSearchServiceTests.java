@@ -98,3 +98,4 @@ class GraphSearchServiceTests {
                 .hasMessageContaining("period.from");
     }
 }
+

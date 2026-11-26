@@ -7,6 +7,28 @@ JevRA 서비스의 Spring Boot 백엔드 서버입니다.
 - Java 17
 - Gradle Wrapper 사용
 
+## 패키지 구조
+
+도메인별(package-by-feature) 구조를 기준으로 작성합니다.
+
+```text
+com.jevra.server
+├── JevraServerApplication.java   # 루트에는 진입점만 배치
+├── common/                       # 공통 예외 처리·헬스체크 등
+├── config/                       # 보안·CORS·DB·트랜잭션 설정
+├── auth/                         # 인증·토큰·이메일 인증 (DTO는 auth/dto/)
+├── user/                         # 계정·역할·내 정보 (DTO는 user/dto/)
+├── ai/                           # AI 서버 연동 클라이언트·요청/응답 DTO
+├── profile/                      # 경력 파일 업로드·처리 상태
+├── review/                       # HR 검토·승인
+├── entity/                       # 표준 엔티티·구성원·프로젝트
+└── graph/                        # 지식그래프 탐색·검색
+```
+
+- **최상위:** `common/`, `config/`와 도메인 패키지(`auth/`, `user/`, `profile/`, `ai/`, `graph/` 등)로 나눕니다. 루트 패키지에는 `JevraServerApplication`만 둡니다.
+- **도메인 내부:** 요청·응답 DTO는 `<domain>/dto/`로 분리하고, Controller·Service·Repository·모델은 도메인 루트에 둡니다.
+- **리소스(`src/main/resources`):** 용도별로 분리합니다(`db/migration/`, `cypher/` 등).
+
 ## 빌드
 
 ```bash
@@ -47,7 +69,6 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 |---|---|---|
 | SERVER_PORT | 8080 | 서버 실행 포트 |
 | JWT_SECRET | 없음 (필수) | Access 토큰 서명 키. 32바이트 이상 |
-| GOOGLE_CLIENT_IDS | 빈 값 | Google OAuth 클라이언트 ID (쉼표 구분). 비우면 Google 로그인 비활성 |
 | CORS_ALLOWED_ORIGINS | app://jevra,http://localhost:5173 | API 호출을 허용할 출처 (쉼표 구분) |
 
 포트 변경 예시:
@@ -112,19 +133,20 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
 ## 인증 API
 
-이메일·비밀번호 가입/로그인과 Google 로그인을 지원합니다.
+이메일 인증 기반 회원가입과 이메일·비밀번호 로그인을 지원합니다.
 로그인에 성공하면 Access 토큰(JWT, 30분)과 Refresh 토큰(14일)을 발급합니다.
 
 | 메서드 | 경로 | 인증 | 설명 |
 |---|---|---|---|
-| POST | /api/auth/signup | 없음 | 회원가입 `{email, password, name, role}` (role: PM, HR, TEAM_LEAD) |
-| POST | /api/auth/login | 없음 | 로그인 `{email, password}` |
-| POST | /api/auth/google | 없음 | Google 로그인 `{idToken, role?}` |
-| POST | /api/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
-| POST | /api/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
-| GET | /api/users/me | Bearer | 내 정보 |
+| POST | /api/v1/auth/email/send-code | 없음 | 이메일 인증코드 발송 `{email}` |
+| POST | /api/v1/auth/email/verify | 없음 | 이메일 인증코드 확인 `{email, code}` |
+| POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role}` (role: PM, HR, TEAM_LEAD) |
+| POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
+| POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
+| POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
+| GET | /api/v1/users/me | Bearer | 내 정보 |
 
-로그인·가입·재발급 응답:
+로그인·재발급 응답:
 
 ```json
 {
@@ -137,16 +159,9 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 ```
 
 - 보호된 API는 `Authorization: Bearer {accessToken}` 헤더로 호출합니다.
-- Access 토큰이 만료되면(401) `/api/auth/refresh`로 새 토큰을 받습니다. Refresh 토큰은 한 번만 쓸 수 있으며, 응답의 새 Refresh 토큰으로 교체합니다.
+- Access 토큰이 만료되면(401) `/api/v1/auth/refresh`로 새 토큰을 받습니다. Refresh 토큰은 한 번만 쓸 수 있으며, 응답의 새 Refresh 토큰으로 교체합니다.
 - 이미 쓴 Refresh 토큰이 다시 들어오면 탈취로 보고 그 사용자의 Refresh 토큰을 모두 폐기합니다.
 - Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD` 권한으로 바뀝니다.
-
-### Google 로그인 흐름
-
-1. Electron 앱이 시스템 브라우저로 Google 로그인을 열고(데스크톱 앱 OAuth 클라이언트, PKCE) ID 토큰을 받습니다.
-2. 앱이 ID 토큰을 `/api/auth/google`로 보냅니다.
-3. 서버는 Google 공개키로 서명, 발급자, 대상(aud = GOOGLE_CLIENT_IDS), 만료, 이메일 인증 여부를 확인합니다.
-4. 처음 로그인이면 계정을 만들고(role 미지정 시 PM), 같은 이메일로 가입한 계정이 있으면 Google 계정을 연결합니다.
 
 ### 역할별 API 제한
 

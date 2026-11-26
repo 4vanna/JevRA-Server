@@ -66,3 +66,4 @@ public record GraphSearchRequest(
         return limit == null ? 20 : limit;
     }
 }
+

@@ -9,3 +9,4 @@ public record GraphData(List<Node> nodes, List<Edge> edges) {
 
     public record Edge(String source, String target, String type) {}
 }
+

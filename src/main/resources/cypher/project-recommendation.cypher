@@ -37,3 +37,4 @@ RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
        size(requiredSkillIds) AS requiredSkillCount
 ORDER BY matchedSkillCount DESC, employeeId
 LIMIT $limit
+
