@@ -33,7 +33,34 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure job environment
-        run: echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
+
+          # macOS runner 의 키체인(credsStore)에 ECR 로그인 정보를 저장하지 않도록
+          # job 전용 DOCKER_CONFIG 를 쓴다. (키체인 저장 시 "User interaction is not allowed")
+          DOCKER_ENDPOINT="$(docker context inspect \
+            --format '{{.Endpoints.docker.Host}}')"
+
+          DOCKER_CONFIG_DIR="$(mktemp -d "$RUNNER_TEMP/docker-config.XXXXXX")"
+          chmod 700 "$DOCKER_CONFIG_DIR"
+
+          printf '{"auths":{"placeholder.invalid":{}}}\n' \
+            > "$DOCKER_CONFIG_DIR/config.json"
+
+          chmod 600 "$DOCKER_CONFIG_DIR/config.json"
+
+          # 임시 DOCKER_CONFIG 에서도 buildx 플러그인을 찾도록 연결한다.
+          # 없으면 legacy builder 로 빌드되어 --platform linux/amd64 빌드가 실패한다.
+          if [[ -d "$HOME/.docker/cli-plugins" ]]; then
+            ln -s "$HOME/.docker/cli-plugins" "$DOCKER_CONFIG_DIR/cli-plugins"
+          fi
+
+          echo "DOCKER_CONFIG=$DOCKER_CONFIG_DIR" >> "$GITHUB_ENV"
+          echo "DOCKER_HOST=$DOCKER_ENDPOINT" >> "$GITHUB_ENV"
+          echo "DOCKER_CONTEXT=" >> "$GITHUB_ENV"
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
@@ -44,7 +71,18 @@ jobs:
 
       - name: Log in to Amazon ECR
         id: ecr
-        uses: aws-actions/amazon-ecr-login@v2
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          REGISTRY="881490135253.dkr.ecr.ap-northeast-2.amazonaws.com"
+
+          aws ecr get-login-password --region "$AWS_REGION" \
+            | docker login \
+                --username AWS \
+                --password-stdin "$REGISTRY"
+
+          echo "registry=$REGISTRY" >> "$GITHUB_OUTPUT"
 
       - name: Build and push image
         env:
@@ -53,6 +91,7 @@ jobs:
         run: |
           set -euo pipefail
           IMAGE="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker buildx version
           docker build --platform linux/amd64 --tag "$IMAGE" .
           docker push "$IMAGE"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
@@ -71,3 +110,11 @@ jobs:
           kubectl --namespace "$K8S_NAMESPACE" rollout status \
             "deployment/$DEPLOYMENT_NAME" \
             --timeout=5m
+
+      - name: Cleanup Docker credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/docker-config.* ]]; then
+            rm -rf -- "$DOCKER_CONFIG"
+          fi
