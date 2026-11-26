@@ -1,4 +1,4 @@
-package com.jevra.server;
+package com.jevra.server.common;
 
 import java.util.Map;
 import org.springframework.web.bind.annotation.GetMapping;

@@ -7,6 +7,28 @@ JevRA 서비스의 Spring Boot 백엔드 서버입니다.
 - Java 17
 - Gradle Wrapper 사용
 
+## 패키지 구조
+
+도메인별(package-by-feature) 구조를 기준으로 작성합니다.
+
+```text
+com.jevra.server
+├── JevraServerApplication.java   # 루트에는 진입점만 배치
+├── common/                       # 공통 예외 처리·헬스체크 등
+├── config/                       # 보안·CORS·DB·트랜잭션 설정
+├── auth/                         # 인증·토큰·이메일 인증 (DTO는 auth/dto/)
+├── user/                         # 계정·역할·내 정보 (DTO는 user/dto/)
+├── ai/                           # AI 서버 연동 클라이언트·요청/응답 DTO
+├── profile/                      # 경력 파일 업로드·처리 상태
+├── review/                       # HR 검토·승인
+├── entity/                       # 표준 엔티티·구성원·프로젝트
+└── graph/                        # 지식그래프 탐색·검색
+```
+
+- **최상위:** `common/`, `config/`와 도메인 패키지(`auth/`, `user/`, `profile/`, `ai/`, `graph/` 등)로 나눕니다. 루트 패키지에는 `JevraServerApplication`만 둡니다.
+- **도메인 내부:** 요청·응답 DTO는 `<domain>/dto/`로 분리하고, Controller·Service·Repository·모델은 도메인 루트에 둡니다.
+- **리소스(`src/main/resources`):** 용도별로 분리합니다(`db/migration/`, `cypher/` 등).
+
 ## 빌드
 
 ```bash
