@@ -17,7 +17,7 @@ RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
            RETURN DISTINCT {
                projectId: toString(coalesce(project.projectId, project.id)),
                name: project.name,
-               roleIds: coalesce(participation.roleIds, participation.roles, []),
+               roleIds: coalesce(participation.roles, []),
                skillIds: coalesce(participation.skillIds, []),
                start: participation.startDate,
                end: participation.endDate

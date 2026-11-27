@@ -4,14 +4,14 @@ WITH source, relationship, target,
          WHEN source:Employee OR source:DemoEmployee OR source:SampleEmployee THEN 'Employee'
          WHEN source:Project OR source:DemoProject OR source:SampleProject THEN 'Project'
          WHEN source:Skill OR source:DemoSkill OR source:SampleSkill THEN 'Skill'
-         WHEN source:Company OR source:DemoCompany OR source:SampleCompany THEN 'Company'
+         WHEN source:Client OR source:DemoClient OR source:SampleClient OR source:DemoCompany THEN 'Client'
          ELSE head(labels(source))
      END AS sourceType,
      CASE
          WHEN target:Employee OR target:DemoEmployee OR target:SampleEmployee THEN 'Employee'
          WHEN target:Project OR target:DemoProject OR target:SampleProject THEN 'Project'
          WHEN target:Skill OR target:DemoSkill OR target:SampleSkill THEN 'Skill'
-         WHEN target:Company OR target:DemoCompany OR target:SampleCompany THEN 'Company'
+         WHEN target:Client OR target:DemoClient OR target:SampleClient OR target:DemoCompany THEN 'Client'
          ELSE head(labels(target))
      END AS targetType,
      toString(coalesce(source.employeeId, source.projectId, source.skillId, source.clientId,

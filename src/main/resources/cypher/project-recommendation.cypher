@@ -1,18 +1,12 @@
 MATCH (project)
 WHERE (project:Project OR project:DemoProject OR project:SampleProject)
   AND toString(coalesce(project.projectId, project.id)) = $projectId
+// 프로젝트→기술 관계는 그래프에 없다(Confluence 관계 정의). 참여 관계에 기록된 기술을 필요 기술로 본다.
 CALL {
     WITH project
-    OPTIONAL MATCH (project)-[:REQUIRES_SKILL]->(required)
-    WITH project,
-         [value IN collect(DISTINCT toString(coalesce(required.skillId, required.id)))
-          WHERE value IS NOT NULL] AS explicitSkillIds
     OPTIONAL MATCH ()-[participation:PARTICIPATED_IN]->(project)
-    WITH explicitSkillIds,
-         reduce(values = [], item IN collect(coalesce(participation.skillIds, [])) | values + item)
-         AS participationSkillIds
-    UNWIND CASE WHEN size(explicitSkillIds) > 0 THEN explicitSkillIds ELSE participationSkillIds END AS skillId
-    RETURN collect(DISTINCT skillId) AS requiredSkillIds
+    UNWIND coalesce(participation.skillIds, []) AS skillId
+    RETURN collect(DISTINCT toString(skillId)) AS requiredSkillIds
 }
 UNWIND requiredSkillIds AS requiredSkillId
 MATCH (employee)
