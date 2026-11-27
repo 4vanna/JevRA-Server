@@ -54,6 +54,9 @@ spec:
                 secretKeyRef:
                   name: jwt-secret
                   key: JWT_SECRET
+            # 가입 허용 이메일 도메인 (쉼표 구분). 이메일 인증 없이 이 도메인만 가입할 수 있다.
+            - name: ALLOWED_EMAIL_DOMAINS
+              value: sk.com
           ports:
             - containerPort: 8080
           resources:
