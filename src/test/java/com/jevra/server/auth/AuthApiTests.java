@@ -1,5 +1,7 @@
 package com.jevra.server.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -9,17 +11,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.auth.dto.SignupRequest;
+import com.jevra.server.user.Role;
+import com.jevra.server.user.User;
+import com.jevra.server.user.UserRepository;
+import java.util.Optional;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -28,6 +42,27 @@ class AuthApiTests {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    JwtDecoder jwtDecoder;
+
+    @Autowired
+    JdbcClient jdbcClient;
+
+    @Autowired
+    RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    AccessTokenIssuer accessTokenIssuer;
+
+    @Autowired
+    PasswordEncoder passwordEncoder;
+
+    @Autowired
+    AuthProperties authProperties;
+
+    @Autowired
+    DataSource dataSource;
 
     // ---------- 회원가입 ----------
 
@@ -82,6 +117,72 @@ class AuthApiTests {
         mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("TEAM_LEAD"));
+    }
+
+    @Test
+    void 일반_구성원_역할로_가입하면_토큰과_내정보에_MEMBER_역할이_담긴다() throws Exception {
+        String email = uniqueEmail();
+        signup(email, "password123", "MEMBER")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+
+        String accessToken = read(login(email, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("role")).isEqualTo("MEMBER");
+        assertThat(jwt.hasClaim("employeeId")).isFalse();
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId로_가입하면_응답과_Access_토큰과_내정보에_employeeId가_포함된다() throws Exception {
+        String email = uniqueEmail();
+        String employeeId = uniqueEmployeeId();
+
+        signup(email, "password123", "MEMBER", " " + employeeId + " ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+
+        MvcResult loginResult = login(email, "password123")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.employeeId").value(employeeId))
+                .andReturn();
+        String accessToken = read(loginResult, "$.accessToken");
+
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("employeeId")).isEqualTo(employeeId);
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+    }
+
+    @Test
+    void 같은_employeeId로_두_계정이_가입하면_409() throws Exception {
+        String employeeId = uniqueEmployeeId();
+        signup(uniqueEmail(), "password123", "MEMBER", employeeId).andExpect(status().isCreated());
+        signup(uniqueEmail(), "password456", "PM", employeeId).andExpect(status().isConflict());
+    }
+
+    @Test
+    void employeeId가_비어있으면_null로_저장되고_여러_계정이_가입할수있다() throws Exception {
+        signup(uniqueEmail(), "password123", "PM", "   ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+        signup(uniqueEmail(), "password123", "HR", "")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId가_20자를_넘으면_400() throws Exception {
+        signup(uniqueEmail(), "password123", "MEMBER", "V".repeat(21))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -191,6 +292,60 @@ class AuthApiTests {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void 동시_가입_경합으로_유니크_제약이_충돌해도_트랜잭션_롤백후_409를_반환한다() throws Exception {
+        String existingEmail = uniqueEmail();
+        String existingEmployeeId = uniqueEmployeeId();
+        signup(existingEmail, "password123", "MEMBER", existingEmployeeId)
+                .andExpect(status().isCreated());
+
+        // 트랜잭션 안의 사전 조회만 통과시켜 실제 PostgreSQL UNIQUE 제약 충돌(트랜잭션 abort)을 재현한다.
+        UserRepository racingRepository = new UserRepository(jdbcClient) {
+            @Override
+            public Optional<User> findByEmail(String email) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmail(email);
+            }
+
+            @Override
+            public Optional<User> findByEmployeeId(String employeeId) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmployeeId(employeeId);
+            }
+        };
+        AuthService racingAuthService = new AuthService(
+                racingRepository,
+                refreshTokenRepository,
+                accessTokenIssuer,
+                passwordEncoder,
+                authProperties,
+                dataSource);
+
+        // 1) employeeId 유니크 경합 → 409 "이미 연결된 구성원 ID입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(uniqueEmail(), "password123", "테스터", Role.MEMBER, existingEmployeeId)))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 연결된 구성원 ID입니다.");
+                });
+
+        // 2) employeeId가 포함된 이메일 유니크 경합 → 롤백 후 조회가 25P02 없이 수행되어 409 "이미 가입된 이메일입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(existingEmail, "password123", "테스터", Role.MEMBER, uniqueEmployeeId())))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 가입된 이메일입니다.");
+                });
+    }
+
     // ---------- 헬퍼 ----------
 
     private ResultActions signup(String email, String password, String role) throws Exception {
@@ -199,6 +354,14 @@ class AuthApiTests {
                 .content("""
                         {"email": "%s", "password": "%s", "name": "테스트", "role": "%s"}
                         """.formatted(email, password, role)));
+    }
+
+    private ResultActions signup(String email, String password, String role, String employeeId) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/signup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "%s", "password": "%s", "name": "테스트", "role": "%s", "employeeId": "%s"}
+                        """.formatted(email, password, role, employeeId)));
     }
 
     private MvcResult signupAndLogin() throws Exception {
@@ -229,5 +392,9 @@ class AuthApiTests {
 
     private static String uniqueEmail() {
         return "user-" + UUID.randomUUID() + "@sk.com";
+    }
+
+    private static String uniqueEmployeeId() {
+        return "V" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 }

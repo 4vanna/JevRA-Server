@@ -13,11 +13,12 @@ public class UserRepository {
             rs.getString("email"),
             rs.getString("password_hash"),
             rs.getString("name"),
-            Role.valueOf(rs.getString("role"))
+            Role.valueOf(rs.getString("role")),
+            rs.getString("employee_id")
     );
 
     private static final String COLUMNS =
-            "id, email, password_hash, name, role";
+            "id, email, password_hash, name, role, employee_id";
 
     private final JdbcClient jdbcClient;
 
@@ -39,16 +40,27 @@ public class UserRepository {
                 .optional();
     }
 
+    public Optional<User> findByEmployeeId(String employeeId) {
+        return jdbcClient.sql("SELECT " + COLUMNS + " FROM users WHERE employee_id = ?")
+                .param(employeeId)
+                .query(ROW_MAPPER)
+                .optional();
+    }
+
     /**
      * 사용자를 저장하고 저장된 행을 다시 읽어 돌려준다.
-     * 이메일이 이미 있으면 DuplicateKeyException이 발생한다.
+     * 이메일이나 구성원 ID가 이미 있으면 DuplicateKeyException이 발생한다.
      */
     public User insert(String email, String passwordHash, String name, Role role) {
+        return insert(email, passwordHash, name, role, null);
+    }
+
+    public User insert(String email, String passwordHash, String name, Role role, String employeeId) {
         jdbcClient.sql("""
-                        INSERT INTO users (email, password_hash, name, role)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO users (email, password_hash, name, role, employee_id)
+                        VALUES (?, ?, ?, ?, ?)
                         """)
-                .params(email, passwordHash, name, role.name())
+                .params(email, passwordHash, name, role.name(), employeeId)
                 .update();
         return findByEmail(email).orElseThrow();
     }

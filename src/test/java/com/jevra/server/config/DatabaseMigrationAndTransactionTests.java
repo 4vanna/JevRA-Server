@@ -40,14 +40,14 @@ class DatabaseMigrationAndTransactionTests {
     TransactionalProbe transactionalProbe;
 
     @Test
-    void flyway_마이그레이션이_V1과_V2를_포함해_적용되고_pgvector_PG18에서_동작한다() {
+    void flyway_마이그레이션이_V1부터_V3까지_적용되고_pgvector_PG18에서_동작한다() {
         List<String> versions = jdbcTemplate.queryForList(
                 "SELECT version FROM flyway_schema_history WHERE success = true ORDER BY installed_rank",
                 String.class
         );
-        assertThat(versions).startsWith("1", "2");
+        assertThat(versions).startsWith("1", "2", "3");
 
-        assertV1AndV2SchemaPresent("public");
+        assertV1ToV3SchemaPresent("public");
 
         Integer serverVersionNum = jdbcTemplate.queryForObject("SHOW server_version_num", Integer.class);
         assertThat(serverVersionNum).isGreaterThanOrEqualTo(180000);
@@ -103,8 +103,8 @@ class DatabaseMigrationAndTransactionTests {
                     "SELECT version FROM " + legacySchema + ".flyway_schema_history WHERE success = true ORDER BY installed_rank",
                     String.class
             );
-            assertThat(versions).startsWith("1", "2");
-            assertV1AndV2SchemaPresent(legacySchema);
+            assertThat(versions).startsWith("1", "2", "3");
+            assertV1ToV3SchemaPresent(legacySchema);
         } finally {
             jdbcTemplate.execute("DROP SCHEMA IF EXISTS " + legacySchema + " CASCADE");
         }
@@ -129,8 +129,8 @@ class DatabaseMigrationAndTransactionTests {
                     "SELECT version FROM " + postPr50Schema + ".flyway_schema_history WHERE success = true ORDER BY installed_rank",
                     String.class
             );
-            assertThat(versions).startsWith("1", "2");
-            assertV1AndV2SchemaPresent(postPr50Schema);
+            assertThat(versions).startsWith("1", "2", "3");
+            assertV1ToV3SchemaPresent(postPr50Schema);
         } finally {
             jdbcTemplate.execute("DROP SCHEMA IF EXISTS " + postPr50Schema + " CASCADE");
         }
@@ -174,7 +174,7 @@ class DatabaseMigrationAndTransactionTests {
         }
     }
 
-    private void assertV1AndV2SchemaPresent(String schema) {
+    private void assertV1ToV3SchemaPresent(String schema) {
         List<String> tables = jdbcTemplate.queryForList(
                 """
                 SELECT table_name
@@ -207,6 +207,28 @@ class DatabaseMigrationAndTransactionTests {
                 schema
         );
         assertThat(googleIdIndexes).isEqualTo(1);
+
+        Integer employeeIdColumns = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM information_schema.columns
+                WHERE table_schema = ? AND table_name = 'users' AND column_name = 'employee_id'
+                """,
+                Integer.class,
+                schema
+        );
+        assertThat(employeeIdColumns).isEqualTo(1);
+
+        Integer employeeIdIndexes = jdbcTemplate.queryForObject(
+                """
+                SELECT COUNT(*)
+                FROM pg_indexes
+                WHERE schemaname = ? AND tablename = 'users' AND indexname = 'uq_users_employee_id'
+                """,
+                Integer.class,
+                schema
+        );
+        assertThat(employeeIdIndexes).isEqualTo(1);
     }
 
     @TestConfiguration(proxyBeanMethods = false)
