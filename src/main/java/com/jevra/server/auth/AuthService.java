@@ -63,16 +63,27 @@ public class AuthService {
 
     private UserResponse doSignup(SignupRequest request) {
         String email = normalize(request.email());
+        String employeeId = normalizeEmployeeId(request.employeeId());
         checkAllowedDomain(email);
         if (userRepository.findByEmail(email).isPresent()) {
             throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
         }
+        if (employeeId != null && userRepository.findByEmployeeId(employeeId).isPresent()) {
+            throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
+        }
         try {
             User user = userRepository.insert(
-                    email, passwordEncoder.encode(request.password()), request.name().trim(), request.role());
+                    email,
+                    passwordEncoder.encode(request.password()),
+                    request.name().trim(),
+                    request.role(),
+                    employeeId);
             return UserResponse.from(user);
         } catch (DuplicateKeyException e) {
-            // 같은 이메일로 동시에 가입 요청이 들어온 경우
+            // 같은 이메일 또는 구성원 ID로 동시에 가입 요청이 들어온 경우
+            if (employeeId != null && userRepository.findByEmployeeId(employeeId).isPresent()) {
+                throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
+            }
             throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
         }
     }
@@ -162,6 +173,14 @@ public class AuthService {
 
     private static String normalize(String email) {
         return EmailAddresses.normalize(email);
+    }
+
+    private static String normalizeEmployeeId(String employeeId) {
+        if (employeeId == null) {
+            return null;
+        }
+        String trimmed = employeeId.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String hash(String token) {

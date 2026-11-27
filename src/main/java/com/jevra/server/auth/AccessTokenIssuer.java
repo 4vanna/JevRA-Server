@@ -23,15 +23,17 @@ public class AccessTokenIssuer {
 
     public String issue(User user) {
         Instant now = Instant.now();
-        JwtClaimsSet claims = JwtClaimsSet.builder()
+        JwtClaimsSet.Builder claimsBuilder = JwtClaimsSet.builder()
                 .issuer(properties.issuer())
                 .subject(String.valueOf(user.id()))
                 .issuedAt(now)
                 .expiresAt(now.plus(properties.accessTokenTtl()))
                 .claim("email", user.email())
-                .claim("role", user.role().name())
-                .build();
+                .claim("role", user.role().name());
+        if (user.employeeId() != null && !user.employeeId().isBlank()) {
+            claimsBuilder.claim("employeeId", user.employeeId());
+        }
         JwsHeader header = JwsHeader.with(MacAlgorithm.HS256).build();
-        return jwtEncoder.encode(JwtEncoderParameters.from(header, claims)).getTokenValue();
+        return jwtEncoder.encode(JwtEncoderParameters.from(header, claimsBuilder.build())).getTokenValue();
     }
 }

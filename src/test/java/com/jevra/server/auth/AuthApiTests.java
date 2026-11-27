@@ -1,5 +1,6 @@
 package com.jevra.server.auth;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -17,6 +18,8 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
@@ -28,6 +31,9 @@ class AuthApiTests {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    JwtDecoder jwtDecoder;
 
     // ---------- 회원가입 ----------
 
@@ -82,6 +88,72 @@ class AuthApiTests {
         mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("TEAM_LEAD"));
+    }
+
+    @Test
+    void 일반_구성원_역할로_가입하면_토큰과_내정보에_MEMBER_역할이_담긴다() throws Exception {
+        String email = uniqueEmail();
+        signup(email, "password123", "MEMBER")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+
+        String accessToken = read(login(email, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("role")).isEqualTo("MEMBER");
+        assertThat(jwt.hasClaim("employeeId")).isFalse();
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId로_가입하면_응답과_Access_토큰과_내정보에_employeeId가_포함된다() throws Exception {
+        String email = uniqueEmail();
+        String employeeId = uniqueEmployeeId();
+
+        signup(email, "password123", "MEMBER", " " + employeeId + " ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+
+        MvcResult loginResult = login(email, "password123")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.employeeId").value(employeeId))
+                .andReturn();
+        String accessToken = read(loginResult, "$.accessToken");
+
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("employeeId")).isEqualTo(employeeId);
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+    }
+
+    @Test
+    void 같은_employeeId로_두_계정이_가입하면_409() throws Exception {
+        String employeeId = uniqueEmployeeId();
+        signup(uniqueEmail(), "password123", "MEMBER", employeeId).andExpect(status().isCreated());
+        signup(uniqueEmail(), "password456", "PM", employeeId).andExpect(status().isConflict());
+    }
+
+    @Test
+    void employeeId가_비어있으면_null로_저장되고_여러_계정이_가입할수있다() throws Exception {
+        signup(uniqueEmail(), "password123", "PM", "   ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+        signup(uniqueEmail(), "password123", "HR", "")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId가_20자를_넘으면_400() throws Exception {
+        signup(uniqueEmail(), "password123", "MEMBER", "V".repeat(21))
+                .andExpect(status().isBadRequest());
     }
 
     @Test
@@ -201,6 +273,14 @@ class AuthApiTests {
                         """.formatted(email, password, role)));
     }
 
+    private ResultActions signup(String email, String password, String role, String employeeId) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/signup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "%s", "password": "%s", "name": "테스트", "role": "%s", "employeeId": "%s"}
+                        """.formatted(email, password, role, employeeId)));
+    }
+
     private MvcResult signupAndLogin() throws Exception {
         String email = uniqueEmail();
         signup(email, "password123", "PM").andExpect(status().isCreated());
@@ -229,5 +309,9 @@ class AuthApiTests {
 
     private static String uniqueEmail() {
         return "user-" + UUID.randomUUID() + "@sk.com";
+    }
+
+    private static String uniqueEmployeeId() {
+        return "V" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 }
