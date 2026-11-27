@@ -103,6 +103,18 @@ jobs:
             --name "$EKS_CLUSTER" \
             --region "$AWS_REGION" \
             --kubeconfig "$KUBECONFIG"
+          # backend 가 쓰는 포털 리소스(S3 IRSA ServiceAccount, 버킷 ConfigMap)가 있는지 먼저 확인한다.
+          # 없으면 새 Pod 가 만들어지지 않아 rollout 이 5분 뒤 시간 초과로 실패하므로 여기서 바로 알린다.
+          for resource in serviceaccount/s3-access configmap/s3-config; do
+            if ! output=$(kubectl --namespace "$K8S_NAMESPACE" get "$resource" 2>&1); then
+              if grep -q NotFound <<<"$output"; then
+                echo "::error::$resource 가 $K8S_NAMESPACE 에 없습니다. 팀 프로젝트 포털에 생성을 요청하세요."
+                exit 1
+              fi
+              # 조회 권한이 없는 경우 등은 배포를 막지 않고 경고만 남긴다.
+              echo "::warning::$resource 를 확인하지 못했습니다: $output"
+            fi
+          done
           # 첫 배포에도 동작하도록 set image 대신 매니페스트를 apply 한다.
           # (Deployment 가 없으면 생성, 있으면 이미지만 교체)
           sed "s#__IMAGE__#${IMAGE}#" k8s/backend.yaml \
@@ -110,6 +122,13 @@ jobs:
           kubectl --namespace "$K8S_NAMESPACE" rollout status \
             "deployment/$DEPLOYMENT_NAME" \
             --timeout=5m
+
+      - name: Show rollout diagnostics
+        if: failure()
+        run: |
+          kubectl --namespace "$K8S_NAMESPACE" describe "deployment/$DEPLOYMENT_NAME" || true
+          kubectl --namespace "$K8S_NAMESPACE" get pods -l app=backend -o wide || true
+          kubectl --namespace "$K8S_NAMESPACE" get events --sort-by=.lastTimestamp | tail -n 30 || true
 
       - name: Cleanup Docker credentials
         if: always()
