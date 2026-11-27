@@ -213,3 +213,5 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 서버 시작 시 Flyway가 `src/main/resources/db/migration/`의 마이그레이션(`V1__auth_tables.sql`, `V2__add_users_google_id.sql` 등)을 순서대로 적용합니다.
 기존 RDS 테이블이 이미 있는 환경에서는 `baseline-on-migrate=true`, `baseline-version=1` 설정으로 `V1`을 baseline으로 기록한 뒤 `V2`부터 적용합니다.
 
+- 기존 RDS에 Flyway를 최초 적용하기 전 `pg_dump` 백업을 수행하고, `V1` 기준 테이블(`users`, `refresh_tokens`, `email_verifications`)이 모두 존재하는지 확인합니다.
+
