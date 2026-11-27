@@ -3,6 +3,7 @@ package com.jevra.server.ai.dto;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.profile.ProfileFileStatus;
 import jakarta.validation.ConstraintViolation;
 import jakarta.validation.Validator;
@@ -13,11 +14,13 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest
+@Import(TestcontainersConfiguration.class)
 class AiNormalizeDtoTests {
 
     @Autowired
