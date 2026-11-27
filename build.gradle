@@ -31,6 +31,10 @@ dependencies {
 	implementation 'org.springframework.boot:spring-boot-starter-security'
 	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
 	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	// 경력 파일 원본 저장(S3). sts는 IRSA(웹 ID 토큰) 자격증명에 필요하다.
+	implementation platform('software.amazon.awssdk:bom:2.59.10')
+	implementation 'software.amazon.awssdk:s3'
+	implementation 'software.amazon.awssdk:sts'
 }
 
 tasks.named('test') {

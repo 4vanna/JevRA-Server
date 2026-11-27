@@ -3,6 +3,7 @@
 # ECR 은 노드 IAM 권한으로 pull 하므로 imagePullSecrets 를 쓰지 않는다.
 # 아래 secretKeyRef 의 Secret(rds-credentials, db-secret, jwt-secret)은 팀이 직접 만들 수 없으므로
 # 팀 프로젝트 포털에서 p3-4 Namespace 에 생성 신청해야 한다.
+# S3 는 포털이 만든 ServiceAccount s3-access(IRSA)와 ConfigMap s3-config(S3_BUCKET)를 쓴다. 액세스 키는 없다.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,9 +20,13 @@ spec:
       labels:
         app: backend
     spec:
+      serviceAccountName: s3-access
       containers:
         - name: backend
           image: __IMAGE__
+          envFrom:
+            - configMapRef:
+                name: s3-config
           env:
             - name: SPRING_DATASOURCE_URL
               valueFrom:
@@ -57,6 +62,9 @@ spec:
             # 가입 허용 이메일 도메인 (쉼표 구분). 이메일 인증 없이 이 도메인만 가입할 수 있다.
             - name: ALLOWED_EMAIL_DOMAINS
               value: sk.com
+            # 경력 파일 원본 저장소. 버킷은 s3-config 의 S3_BUCKET.
+            - name: STORAGE_TYPE
+              value: s3
           ports:
             - containerPort: 8080
           resources:
