@@ -1,6 +1,7 @@
 package com.jevra.server.auth;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -10,19 +11,29 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.auth.dto.SignupRequest;
+import com.jevra.server.user.Role;
+import com.jevra.server.user.User;
+import com.jevra.server.user.UserRepository;
+import java.util.Optional;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -34,6 +45,24 @@ class AuthApiTests {
 
     @Autowired
     JwtDecoder jwtDecoder;
+
+    @Autowired
+    JdbcClient jdbcClient;
+
+    @Autowired
+    RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    AccessTokenIssuer accessTokenIssuer;
+
+    @Autowired
+    PasswordEncoder passwordEncoder;
+
+    @Autowired
+    AuthProperties authProperties;
+
+    @Autowired
+    DataSource dataSource;
 
     // ---------- 회원가입 ----------
 
@@ -261,6 +290,60 @@ class AuthApiTests {
 
         mockMvc.perform(get("/api/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void 동시_가입_경합으로_유니크_제약이_충돌해도_트랜잭션_롤백후_409를_반환한다() throws Exception {
+        String existingEmail = uniqueEmail();
+        String existingEmployeeId = uniqueEmployeeId();
+        signup(existingEmail, "password123", "MEMBER", existingEmployeeId)
+                .andExpect(status().isCreated());
+
+        // 트랜잭션 안의 사전 조회만 통과시켜 실제 PostgreSQL UNIQUE 제약 충돌(트랜잭션 abort)을 재현한다.
+        UserRepository racingRepository = new UserRepository(jdbcClient) {
+            @Override
+            public Optional<User> findByEmail(String email) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmail(email);
+            }
+
+            @Override
+            public Optional<User> findByEmployeeId(String employeeId) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmployeeId(employeeId);
+            }
+        };
+        AuthService racingAuthService = new AuthService(
+                racingRepository,
+                refreshTokenRepository,
+                accessTokenIssuer,
+                passwordEncoder,
+                authProperties,
+                dataSource);
+
+        // 1) employeeId 유니크 경합 → 409 "이미 연결된 구성원 ID입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(uniqueEmail(), "password123", "테스터", Role.MEMBER, existingEmployeeId)))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 연결된 구성원 ID입니다.");
+                });
+
+        // 2) employeeId가 포함된 이메일 유니크 경합 → 롤백 후 조회가 25P02 없이 수행되어 409 "이미 가입된 이메일입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(existingEmail, "password123", "테스터", Role.MEMBER, uniqueEmployeeId())))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 가입된 이메일입니다.");
+                });
     }
 
     // ---------- 헬퍼 ----------
