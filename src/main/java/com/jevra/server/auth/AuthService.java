@@ -1,13 +1,9 @@
 package com.jevra.server.auth;
 
 import com.jevra.server.auth.RefreshTokenRepository.StoredRefreshToken;
-import com.jevra.server.auth.dto.GoogleLoginRequest;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.auth.dto.TokenResponse;
-import com.jevra.server.auth.google.GoogleTokenVerifier;
-import com.jevra.server.auth.google.GoogleUser;
-import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
 import com.jevra.server.user.dto.UserResponse;
@@ -35,8 +31,6 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenIssuer accessTokenIssuer;
-    private final EmailVerificationService emailVerificationService;
-    private final GoogleTokenVerifier googleTokenVerifier;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -51,37 +45,31 @@ public class AuthService {
     public AuthService(UserRepository userRepository,
                        RefreshTokenRepository refreshTokenRepository,
                        AccessTokenIssuer accessTokenIssuer,
-                       EmailVerificationService emailVerificationService,
-                       GoogleTokenVerifier googleTokenVerifier,
                        PasswordEncoder passwordEncoder,
                        AuthProperties properties,
                        DataSource dataSource) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.accessTokenIssuer = accessTokenIssuer;
-        this.emailVerificationService = emailVerificationService;
-        this.googleTokenVerifier = googleTokenVerifier;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
-    /** 이메일 인증을 마친 사용자만 가입시킨다. 토큰은 발급하지 않고, 로그인할 때 발급한다. */
+    /** 허용 도메인 이메일이면 바로 가입시킨다. 토큰은 발급하지 않고, 로그인할 때 발급한다. */
     public UserResponse signup(SignupRequest request) {
         return tx.execute(status -> doSignup(request));
     }
 
     private UserResponse doSignup(SignupRequest request) {
         String email = normalize(request.email());
+        checkAllowedDomain(email);
         if (userRepository.findByEmail(email).isPresent()) {
             throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
         }
-        emailVerificationService.checkAllowedDomain(email);
-        emailVerificationService.requireVerified(email);
         try {
             User user = userRepository.insert(
                     email, passwordEncoder.encode(request.password()), request.name().trim(), request.role());
-            emailVerificationService.consume(email);
             return UserResponse.from(user);
         } catch (DuplicateKeyException e) {
             // 같은 이메일로 동시에 가입 요청이 들어온 경우
@@ -96,50 +84,17 @@ public class AuthService {
     private TokenResponse doLogin(LoginRequest request) {
         User user = userRepository.findByEmail(normalize(request.email()))
                 .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN));
-        // Google로만 가입한 계정은 비밀번호가 없다.
+        // 예전 Google 가입 계정처럼 비밀번호가 없는 계정은 비밀번호 로그인을 할 수 없다.
         if (user.passwordHash() == null || !passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
         }
         return issueTokens(user);
     }
 
-    /**
-     * Google ID 토큰으로 로그인한다. Google이 이메일을 인증했으므로 이메일 인증코드 단계는 거치지 않는다.
-     * 1) 이미 연결된 Google 계정이면 그 사용자로 로그인
-     * 2) 같은 이메일의 기존 계정이 있으면 Google 계정을 연결
-     * 3) 둘 다 없으면 허용 도메인 검사 후 새 계정 생성 (역할을 비우면 PM)
-     */
-    public TokenResponse loginWithGoogle(GoogleLoginRequest request) {
-        // Google 공개키 조회(네트워크)는 DB 트랜잭션 밖에서 한다.
-        GoogleUser googleUser = googleTokenVerifier.verify(request.idToken());
-
-        try {
-            return tx.execute(status -> {
-                User user = userRepository.findByGoogleId(googleUser.googleId())
-                        .orElseGet(() -> linkOrCreate(googleUser, request.role()));
-                return issueTokens(user);
-            });
-        } catch (DuplicateKeyException e) {
-            // 같은 Google 계정으로 동시에 첫 로그인한 경우
-            throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 계정입니다. 다시 시도해 주세요.");
+    private void checkAllowedDomain(String normalizedEmail) {
+        if (!properties.allowedEmailDomains().contains(EmailAddresses.domainOf(normalizedEmail))) {
+            throw new AuthException(HttpStatus.BAD_REQUEST, "가입할 수 없는 이메일 도메인입니다.");
         }
-    }
-
-    private User linkOrCreate(GoogleUser googleUser, Role requestedRole) {
-        String email = normalize(googleUser.email());
-        return userRepository.findByEmail(email)
-                .map(existing -> {
-                    if (existing.googleId() != null) {
-                        throw new AuthException(HttpStatus.CONFLICT, "다른 Google 계정과 연결된 이메일입니다.");
-                    }
-                    userRepository.linkGoogleId(existing.id(), googleUser.googleId());
-                    return userRepository.findById(existing.id()).orElseThrow();
-                })
-                .orElseGet(() -> {
-                    emailVerificationService.checkAllowedDomain(email);
-                    Role role = requestedRole != null ? requestedRole : Role.PM;
-                    return userRepository.insert(email, null, googleUser.name(), role, googleUser.googleId());
-                });
     }
 
     /**
