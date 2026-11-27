@@ -49,8 +49,10 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
           WHERE (project:Project OR project:DemoProject OR project:SampleProject)
             AND (size($roleIds) = 0
                  OR any(roleId IN $roleIds
-                        WHERE roleId IN coalesce(participation.roleIds, participation.roles, [])))
-            AND (size($domainIds) = 0 OR toString(project.domainId) IN $domainIds)
+                        WHERE roleId IN coalesce(participation.roles, [])))
+            AND (size($domainIds) = 0
+                 OR any(domainId IN coalesce(project.domainIds, [project.domainId])
+                        WHERE toString(domainId) IN $domainIds))
             AND (size($projectIds) = 0
                  OR toString(coalesce(project.projectId, project.id)) IN $projectIds)
             AND ($periodFrom IS NULL

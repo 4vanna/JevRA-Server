@@ -13,13 +13,13 @@ CALL {
 }
 CALL {
     WITH root
-    OPTIONAL MATCH (root)-[relationship:HAS_SKILL|PARTICIPATED_IN|REQUIRES_SKILL|FOR_CLIENT|WORKED_WITH]-(neighbor)
+    OPTIONAL MATCH (root)-[relationship:HAS_SKILL|PARTICIPATED_IN|FOR_CLIENT|WORKED_WITH]-(neighbor)
     WITH root, neighbor, relationship,
          CASE
              WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee THEN 'Employee'
              WHEN neighbor:Project OR neighbor:DemoProject OR neighbor:SampleProject THEN 'Project'
              WHEN neighbor:Skill OR neighbor:DemoSkill OR neighbor:SampleSkill THEN 'Skill'
-             WHEN neighbor:Company OR neighbor:DemoCompany OR neighbor:SampleCompany THEN 'Company'
+             WHEN neighbor:Client OR neighbor:DemoClient OR neighbor:SampleClient OR neighbor:DemoCompany THEN 'Client'
          END AS neighborType,
          CASE
              WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee
@@ -28,7 +28,7 @@ CALL {
                  THEN toString(coalesce(neighbor.projectId, neighbor.id))
              WHEN neighbor:Skill OR neighbor:DemoSkill OR neighbor:SampleSkill
                  THEN toString(coalesce(neighbor.skillId, neighbor.id))
-             WHEN neighbor:Company OR neighbor:DemoCompany OR neighbor:SampleCompany
+             WHEN neighbor:Client OR neighbor:DemoClient OR neighbor:SampleClient OR neighbor:DemoCompany
                  THEN toString(coalesce(neighbor.clientId, neighbor.companyId, neighbor.id))
          END AS neighborKey
     WITH root, neighbor, relationship, neighborType, neighborKey
