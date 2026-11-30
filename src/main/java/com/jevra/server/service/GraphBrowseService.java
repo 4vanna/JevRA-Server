@@ -32,6 +32,11 @@ public class GraphBrowseService {
             if (source == null || target == null || !(row.get("relationshipType") instanceof String type)) {
                 continue;
             }
+            long added = List.of(source.id(), target.id()).stream().distinct()
+                    .filter(id -> !nodes.containsKey(id)).count();
+            if (nodes.size() + added > limit) {
+                continue;
+            }
             nodes.putIfAbsent(source.id(), source);
             nodes.putIfAbsent(target.id(), target);
             boolean outgoing = Boolean.TRUE.equals(row.get("outgoing"));

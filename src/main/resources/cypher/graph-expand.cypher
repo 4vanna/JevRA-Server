@@ -39,12 +39,15 @@ CALL {
             label: coalesce(neighbor.name, neighborKey)} AS neighbor,
            type(relationship) AS relationshipType,
            startNode(relationship) = root AS outgoing
-    ORDER BY relationshipType, neighbor.id, outgoing
+    // 노드 수가 제한되므로 프로젝트·고객사를 기술보다 먼저 보여준다.
+    ORDER BY CASE relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
+             neighbor.id, outgoing
     LIMIT $graphLimit
 }
 RETURN {id: rootType + ':' + rootKey,
         type: rootType,
         label: coalesce(root.name, rootKey)} AS root,
        neighbor, relationshipType, outgoing
-ORDER BY root.id, relationshipType, neighbor.id, outgoing
+ORDER BY CASE relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
+         root.id, neighbor.id, outgoing
 

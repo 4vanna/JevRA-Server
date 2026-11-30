@@ -26,14 +26,14 @@ public class GraphBrowseController {
     @GetMapping
     public GraphData browse(
             @RequestParam(required = false) String nodeId,
-            @RequestParam(defaultValue = "100") @Min(1) @Max(500) int limit) {
+            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limit) {
         return service.browse(nodeId, limit);
     }
 
     @GetMapping("/nodes/{nodeId}")
     public GraphNodeDetailResponse detail(
             @PathVariable @NotBlank String nodeId,
-            @RequestParam(defaultValue = "50") @Min(1) @Max(200) int limit) {
+            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limit) {
         return service.detail(nodeId, limit);
     }
 }

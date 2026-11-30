@@ -44,6 +44,21 @@ class GraphBrowseServiceTests {
     }
 
     @Test
+    void showsAtMostLimitNodes() {
+        var rows = java.util.stream.IntStream.range(0, 30).mapToObj(i -> Map.<String, Object>of(
+                "source", Map.of("id", "Employee:V001", "type", "Employee", "label", "홍길동"),
+                "target", Map.of("id", "Project:P" + i, "type", "Project", "label", "P" + i),
+                "relationshipType", "PARTICIPATED_IN",
+                "outgoing", true)).toList();
+        when(repository.execute(Query.GRAPH_BROWSE, Map.of("nodeId", "", "limit", 12))).thenReturn(rows);
+
+        var response = service.browse(null, 12);
+
+        assertThat(response.nodes()).hasSize(12);
+        assertThat(response.edges()).hasSize(11);
+    }
+
+    @Test
     void returnsNodePropertiesAndConnections() {
         when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001", "limit", 10)))
                 .thenReturn(List.of(Map.of(
