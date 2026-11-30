@@ -9,5 +9,5 @@ public enum Role {
     PM,
     HR,
     TEAM_LEAD,
-    MEMBER
+    EMPLOYEE
 }

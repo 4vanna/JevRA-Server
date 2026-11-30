@@ -161,7 +161,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
 | 메서드 | 경로 | 인증 | 설명 |
 |---|---|---|---|
-| POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role, employeeId?}` (role: PM, HR, TEAM_LEAD, MEMBER) |
+| POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role, employeeId?}` (role: PM, HR, TEAM_LEAD, EMPLOYEE) |
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
@@ -182,7 +182,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - 보호된 API는 `Authorization: Bearer {accessToken}` 헤더로 호출합니다.
 - Access 토큰이 만료되면(401) `/api/v1/auth/refresh`로 새 토큰을 받습니다. Refresh 토큰은 한 번만 쓸 수 있으며, 응답의 새 Refresh 토큰으로 교체합니다.
 - 이미 쓴 Refresh 토큰이 다시 들어오면 탈취로 보고 그 사용자의 Refresh 토큰을 모두 폐기합니다.
-- Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD`, `ROLE_MEMBER` 권한으로 바뀝니다.
+- Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD`, `ROLE_EMPLOYEE` 권한으로 바뀝니다.
 - `employeeId`가 연결된 계정은 Access 토큰에 `employeeId` 클레임이 함께 포함됩니다.
 
 ### 역할별 API 제한

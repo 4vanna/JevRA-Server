@@ -120,21 +120,21 @@ class AuthApiTests {
     }
 
     @Test
-    void 일반_구성원_역할로_가입하면_토큰과_내정보에_MEMBER_역할이_담긴다() throws Exception {
+    void 일반_구성원_역할로_가입하면_토큰과_내정보에_EMPLOYEE_역할이_담긴다() throws Exception {
         String email = uniqueEmail();
-        signup(email, "password123", "MEMBER")
+        signup(email, "password123", "EMPLOYEE")
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
                 .andExpect(jsonPath("$.employeeId").isEmpty());
 
         String accessToken = read(login(email, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
         Jwt jwt = jwtDecoder.decode(accessToken);
-        assertThat(jwt.getClaimAsString("role")).isEqualTo("MEMBER");
+        assertThat(jwt.getClaimAsString("role")).isEqualTo("EMPLOYEE");
         assertThat(jwt.hasClaim("employeeId")).isFalse();
 
         mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
                 .andExpect(jsonPath("$.employeeId").isEmpty());
     }
 
@@ -143,9 +143,9 @@ class AuthApiTests {
         String email = uniqueEmail();
         String employeeId = uniqueEmployeeId();
 
-        signup(email, "password123", "MEMBER", " " + employeeId + " ")
+        signup(email, "password123", "EMPLOYEE", " " + employeeId + " ")
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.role").value("MEMBER"))
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
                 .andExpect(jsonPath("$.employeeId").value(employeeId));
 
         MvcResult loginResult = login(email, "password123")
@@ -165,7 +165,7 @@ class AuthApiTests {
     @Test
     void 같은_employeeId로_두_계정이_가입하면_409() throws Exception {
         String employeeId = uniqueEmployeeId();
-        signup(uniqueEmail(), "password123", "MEMBER", employeeId).andExpect(status().isCreated());
+        signup(uniqueEmail(), "password123", "EMPLOYEE", employeeId).andExpect(status().isCreated());
         signup(uniqueEmail(), "password456", "PM", employeeId).andExpect(status().isConflict());
     }
 
@@ -181,7 +181,7 @@ class AuthApiTests {
 
     @Test
     void employeeId가_20자를_넘으면_400() throws Exception {
-        signup(uniqueEmail(), "password123", "MEMBER", "V".repeat(21))
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V".repeat(21))
                 .andExpect(status().isBadRequest());
     }
 
@@ -296,7 +296,7 @@ class AuthApiTests {
     void 동시_가입_경합으로_유니크_제약이_충돌해도_트랜잭션_롤백후_409를_반환한다() throws Exception {
         String existingEmail = uniqueEmail();
         String existingEmployeeId = uniqueEmployeeId();
-        signup(existingEmail, "password123", "MEMBER", existingEmployeeId)
+        signup(existingEmail, "password123", "EMPLOYEE", existingEmployeeId)
                 .andExpect(status().isCreated());
 
         // 트랜잭션 안의 사전 조회만 통과시켜 실제 PostgreSQL UNIQUE 제약 충돌(트랜잭션 abort)을 재현한다.
@@ -327,7 +327,7 @@ class AuthApiTests {
 
         // 1) employeeId 유니크 경합 → 409 "이미 연결된 구성원 ID입니다."
         assertThatThrownBy(() -> racingAuthService.signup(
-                new SignupRequest(uniqueEmail(), "password123", "테스터", Role.MEMBER, existingEmployeeId)))
+                new SignupRequest(uniqueEmail(), "password123", "테스터", Role.EMPLOYEE, existingEmployeeId)))
                 .isInstanceOf(AuthException.class)
                 .satisfies(ex -> {
                     AuthException authEx = (AuthException) ex;
@@ -337,7 +337,7 @@ class AuthApiTests {
 
         // 2) employeeId가 포함된 이메일 유니크 경합 → 롤백 후 조회가 25P02 없이 수행되어 409 "이미 가입된 이메일입니다."
         assertThatThrownBy(() -> racingAuthService.signup(
-                new SignupRequest(existingEmail, "password123", "테스터", Role.MEMBER, uniqueEmployeeId())))
+                new SignupRequest(existingEmail, "password123", "테스터", Role.EMPLOYEE, uniqueEmployeeId())))
                 .isInstanceOf(AuthException.class)
                 .satisfies(ex -> {
                     AuthException authEx = (AuthException) ex;
