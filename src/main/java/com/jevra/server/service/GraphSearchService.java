@@ -88,7 +88,7 @@ public class GraphSearchService {
         if ("project_recommendation".equals(request.intent()) && target.projectId() != null) {
             projectIds.add(target.projectId());
         }
-        // 결과 순서대로 최대 12개까지만 그래프에 보여준다. 결과 목록은 줄이지 않는다.
+        // 결과 순서대로 최대 10개까지만 그래프에 보여준다. 결과 목록은 줄이지 않는다.
         for (var row : results) {
             if (employeeIds.size() + projectIds.size() < GraphData.MAX_NODES
                     && row.get("employeeId") instanceof String id) {

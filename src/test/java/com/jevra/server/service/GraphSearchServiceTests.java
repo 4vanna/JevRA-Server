@@ -73,7 +73,7 @@ class GraphSearchServiceTests {
     }
 
     @Test
-    void showsTwelveNodesInResultOrderButKeepsAllResults() {
+    void showsTenNodesInResultOrderButKeepsAllResults() {
         List<Map<String, Object>> results = java.util.stream.IntStream.range(0, 20)
                 .mapToObj(i -> Map.<String, Object>of("employeeId", "V" + (100 + i))).toList();
         when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(results);
@@ -90,7 +90,7 @@ class GraphSearchServiceTests {
         var response = service.search(employeeSearch());
 
         assertThat(response.results()).hasSize(20);
-        assertThat(response.graph().nodes()).hasSize(12)
+        assertThat(response.graph().nodes()).hasSize(10)
                 .extracting(com.jevra.server.dto.GraphData.Node::type).containsOnly("Employee");
         assertThat(response.graph().nodes().get(0).id()).isEqualTo("Employee:V100");
         assertThat(response.graph().edges()).isEmpty();
@@ -109,8 +109,8 @@ class GraphSearchServiceTests {
 
         var graph = service.search(employeeSearch()).graph();
 
-        assertThat(graph.nodes()).hasSize(12);
-        assertThat(graph.edges()).hasSize(11);
+        assertThat(graph.nodes()).hasSize(10);
+        assertThat(graph.edges()).hasSize(9);
     }
 
     private static GraphSearchRequest employeeSearch() {

@@ -50,12 +50,12 @@ class GraphBrowseServiceTests {
                 "target", Map.of("id", "Project:P" + i, "type", "Project", "label", "P" + i),
                 "relationshipType", "PARTICIPATED_IN",
                 "outgoing", true)).toList();
-        when(repository.execute(Query.GRAPH_BROWSE, Map.of("nodeId", "", "limit", 12))).thenReturn(rows);
+        when(repository.execute(Query.GRAPH_BROWSE, Map.of("nodeId", "", "limit", 10))).thenReturn(rows);
 
-        var response = service.browse(null, 12);
+        var response = service.browse(null, 10);
 
-        assertThat(response.nodes()).hasSize(12);
-        assertThat(response.edges()).hasSize(11);
+        assertThat(response.nodes()).hasSize(10);
+        assertThat(response.edges()).hasSize(9);
     }
 
     @Test
