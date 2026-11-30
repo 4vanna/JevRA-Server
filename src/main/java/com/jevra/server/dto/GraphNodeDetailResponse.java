@@ -1,18 +1,12 @@
 package com.jevra.server.dto;
 
-import java.util.List;
 import java.util.Map;
 
-/**
- * @param total 고른 관계 종류로 연결된 전체 수
- * @param hasMore 아직 보여주지 않은 연결이 더 있는지
- */
+/** @param neighborCounts 노드 종류별로 연결된 이웃 수 (예: PROJECT → 8) */
 public record GraphNodeDetailResponse(
-        GraphData.Node node,
-        Map<String, Object> properties,
-        List<Connection> connections,
-        int total,
-        boolean hasMore
-) {
-    public record Connection(GraphData.Node node, String relationshipType, boolean outgoing) {}
-}
+        String id,
+        String type,
+        String label,
+        Map<String, Integer> neighborCounts,
+        Map<String, Object> properties
+) {}

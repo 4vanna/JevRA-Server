@@ -2,13 +2,19 @@ package com.jevra.server.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.jevra.server.dto.GraphData;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
@@ -28,61 +34,103 @@ class GraphBrowseServiceTests {
     }
 
     @Test
-    void convertsBrowseRowsToGraphData() {
-        when(repository.execute(Query.GRAPH_BROWSE, Map.of("nodeId", "V001", "limit", 20)))
-                .thenReturn(List.of(Map.of(
-                        "source", Map.of("id", "Employee:V001", "type", "Employee", "label", "홍길동"),
-                        "target", Map.of("id", "Skill:S070", "type", "Skill", "label", "Java"),
-                        "relationshipType", "HAS_SKILL",
-                        "outgoing", true)));
+    void convertsBrowseRowsToGraph() {
+        center();
+        browseReturns(row("EMPLOYEE:V001", "SKILL:S070", "HAS_SKILL"), row("EMPLOYEE:V001", "SKILL:S070", "HAS_SKILL"));
 
-        var response = service.browse(" V001 ", 20);
+        var response = service.browse(" V001 ", 1, 10, 100, List.of());
 
-        assertThat(response.nodes()).hasSize(2);
-        assertThat(response.edges()).containsExactly(
-                new com.jevra.server.dto.GraphData.Edge("Employee:V001", "Skill:S070", "HAS_SKILL"));
+        assertThat(response.truncated()).isFalse();
+        assertThat(response.nodes()).extracting(GraphData.Node::id).containsExactly("EMPLOYEE:V001", "SKILL:S070");
+        assertThat(response.nodes().get(0).properties()).containsEntry("employeeId", "V001");
+        assertThat(response.edges()).containsExactly(new GraphData.Edge(
+                "EMPLOYEE:V001-HAS_SKILL-SKILL:S070", "HAS_SKILL", "EMPLOYEE:V001", "SKILL:S070"));
     }
 
     @Test
-    void showsAtMostLimitNodes() {
-        var rows = java.util.stream.IntStream.range(0, 30).mapToObj(i -> Map.<String, Object>of(
-                "source", Map.of("id", "Employee:V001", "type", "Employee", "label", "홍길동"),
-                "target", Map.of("id", "Project:P" + i, "type", "Project", "label", "P" + i),
-                "relationshipType", "PARTICIPATED_IN",
-                "outgoing", true)).toList();
-        when(repository.execute(Query.GRAPH_BROWSE, Map.of("nodeId", "", "limit", 10))).thenReturn(rows);
+    void tellsWhenNodesAreTruncated() {
+        browseReturns(projects(30));
 
-        var response = service.browse(null, 10);
+        var response = service.browse(null, 1, 10, 100, List.of());
 
         assertThat(response.nodes()).hasSize(10);
         assertThat(response.edges()).hasSize(9);
+        assertThat(response.truncated()).isTrue();
     }
 
     @Test
-    void returnsNodePropertiesAndConnections() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001", "types", List.of(), "offset", 0, "limit", 10)))
-                .thenReturn(List.of(Map.of(
-                        "node", Map.of("id", "Employee:V001", "type", "Employee", "label", "홍길동"),
-                        "properties", Map.of("employeeId", "V001"),
-                        "connections", List.of(Map.of(
-                                "node", Map.of("id", "Skill:S070", "type", "Skill", "label", "Java"),
-                                "relationshipType", "HAS_SKILL",
-                                "outgoing", true)))));
+    void tellsWhenEdgesAreTruncated() {
+        center();
+        browseReturns(projects(4));
 
-        var response = service.detail("V001", List.of(), 0, 10);
+        var response = service.browse("V001", 1, 10, 3, List.of());
 
+        assertThat(response.edges()).hasSize(3);
+        assertThat(response.truncated()).isTrue();
+    }
+
+    @Test
+    void returnsEmptyGraphForUnknownCenter() {
+        when(repository.execute(eq(Query.GRAPH_NODE_DETAIL), anyMap())).thenReturn(List.of());
+
+        assertThat(service.browse("missing", 1, 10, 100, List.of()).nodes()).isEmpty();
+        verify(repository, never()).execute(eq(Query.GRAPH_BROWSE), anyMap());
+    }
+
+    @Test
+    void returnsDetailWithNeighborCounts() {
+        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001"))).thenReturn(List.of(Map.of(
+                "node", node("EMPLOYEE:V001"),
+                "neighborCounts", List.of(Map.of("type", "PROJECT", "count", 8L)))));
+
+        var response = service.detail(" V001 ");
+
+        assertThat(response.id()).isEqualTo("EMPLOYEE:V001");
         assertThat(response.properties()).containsEntry("employeeId", "V001");
-        assertThat(response.connections()).hasSize(1);
+        assertThat(response.neighborCounts())
+                .isEqualTo(Map.of("EMPLOYEE", 0, "PROJECT", 8, "SKILL", 0, "CLIENT", 0));
     }
 
     @Test
     void returnsNotFoundForUnknownNode() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "types", List.of(), "offset", 0, "limit", 10)))
-                .thenReturn(List.of());
+        when(repository.execute(any(), anyMap())).thenReturn(List.of());
 
-        assertThatThrownBy(() -> service.detail("missing", List.of(), 0, 10))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("404");
-        verify(repository).execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "types", List.of(), "offset", 0, "limit", 10));
+        assertThatThrownBy(() -> service.detail("missing"))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+        assertThatThrownBy(() -> service.neighbors("missing", null, 10, List.of()))
+                .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
+    }
+
+    @Test
+    void rejectsInvalidCursor() {
+        for (String cursor : List.of("abc", "-1", "10001", "99999999999")) {
+            assertThatThrownBy(() -> service.neighbors("V001", cursor, 10, List.of()))
+                    .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
+        }
+    }
+
+    private void center() {
+        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001")))
+                .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"))));
+    }
+
+    @SafeVarargs
+    private void browseReturns(Map<String, Object>... rows) {
+        when(repository.execute(eq(Query.GRAPH_BROWSE), anyMap())).thenReturn(List.of(rows));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object>[] projects(int count) {
+        return IntStream.range(0, count).mapToObj(i -> row("EMPLOYEE:V001", "PROJECT:P" + i, "PARTICIPATED_IN"))
+                .toArray(Map[]::new);
+    }
+
+    private static Map<String, Object> row(String source, String target, String type) {
+        return Map.of("source", node(source), "target", node(target), "relationshipType", type);
+    }
+
+    private static Map<String, Object> node(String id) {
+        String[] parts = id.split(":");
+        return Map.of("id", id, "type", parts[0], "label", id, "properties", Map.of("employeeId", parts[1]));
     }
 }

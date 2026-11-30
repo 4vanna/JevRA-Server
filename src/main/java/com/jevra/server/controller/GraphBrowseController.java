@@ -1,8 +1,11 @@
 package com.jevra.server.controller;
 
 import com.jevra.server.dto.GraphData;
+import com.jevra.server.dto.GraphNeighborsResponse;
 import com.jevra.server.dto.GraphNodeDetailResponse;
+import com.jevra.server.dto.GraphNodeType;
 import com.jevra.server.dto.GraphRelationshipType;
+import com.jevra.server.dto.GraphResponse;
 import com.jevra.server.service.GraphBrowseService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -23,19 +26,29 @@ public class GraphBrowseController {
         this.service = service;
     }
 
+    /** @param centerNodeId 중심 노드 (예: EMPLOYEE:V069). 없으면 전체에서 고른다. */
     @GetMapping
-    public GraphData browse(
-            @RequestParam(required = false) String nodeId,
-            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limit) {
-        return service.browse(nodeId, limit);
+    public GraphResponse browse(
+            @RequestParam(required = false) String centerNodeId,
+            @RequestParam(defaultValue = "1") @Min(1) @Max(2) int depth,
+            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limitNodes,
+            @RequestParam(defaultValue = "100") @Min(1) @Max(200) int limitEdges,
+            @RequestParam(defaultValue = "") List<GraphNodeType> nodeTypes) {
+        return service.browse(centerNodeId, depth, limitNodes, limitEdges, nodeTypes);
     }
 
     @GetMapping("/nodes/{nodeId}")
-    public GraphNodeDetailResponse detail(
+    public GraphNodeDetailResponse detail(@PathVariable @NotBlank String nodeId) {
+        return service.detail(nodeId);
+    }
+
+    /** @param types 펼칠 관계 종류. 비어 있으면 전부 */
+    @GetMapping("/nodes/{nodeId}/neighbors")
+    public GraphNeighborsResponse neighbors(
             @PathVariable @NotBlank String nodeId,
-            @RequestParam(defaultValue = "") List<GraphRelationshipType> types,
-            @RequestParam(defaultValue = "0") @Min(0) @Max(10_000) int offset,
-            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limit) {
-        return service.detail(nodeId, types, offset, limit);
+            @RequestParam(required = false) String cursor,
+            @RequestParam(defaultValue = "" + GraphData.MAX_NODES) @Min(1) @Max(GraphData.MAX_NODES) int limit,
+            @RequestParam(defaultValue = "") List<GraphRelationshipType> types) {
+        return service.neighbors(nodeId, cursor, limit, types);
     }
 }
