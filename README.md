@@ -20,6 +20,7 @@ com.jevra.server
 ├── auth/                         # 인증·토큰·이메일 인증 (DTO는 auth/dto/)
 ├── user/                         # 계정·역할·내 정보 (DTO는 user/dto/)
 ├── ai/                           # AI 서버 연동 클라이언트·요청/응답 DTO
+├── chat/                         # 챗봇 질의 중계 (DTO는 chat/dto/)
 ├── profile/                      # 경력 파일 업로드·처리 상태
 ├── review/                       # HR 검토·승인
 ├── entity/                       # 표준 엔티티·구성원·프로젝트
