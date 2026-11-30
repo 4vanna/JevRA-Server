@@ -20,10 +20,14 @@ WITH source, relationship, target,
                        target.companyId, target.standardId, target.id, elementId(target))) AS targetKey
 WHERE $nodeId = ''
    OR $nodeId IN [sourceKey, sourceType + ':' + sourceKey, targetKey, targetType + ':' + targetKey]
-RETURN {id: sourceType + ':' + sourceKey, type: sourceType,
+RETURN DISTINCT
+       {id: sourceType + ':' + sourceKey, type: sourceType,
         label: coalesce(source.name, source.title, sourceKey)} AS source,
        {id: targetType + ':' + targetKey, type: targetType,
         label: coalesce(target.name, target.title, targetKey)} AS target,
        type(relationship) AS relationshipType,
        startNode(relationship) = source AS outgoing
+// 노드 수가 제한되므로 프로젝트·고객사를 기술보다 먼저 보여준다.
+ORDER BY CASE relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
+         source.id, target.id
 LIMIT $limit
