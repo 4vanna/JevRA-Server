@@ -2,6 +2,7 @@ package com.jevra.server.service;
 
 import com.jevra.server.dto.GraphData;
 import com.jevra.server.dto.GraphNodeDetailResponse;
+import com.jevra.server.dto.GraphRelationshipType;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.util.LinkedHashMap;
@@ -47,9 +48,12 @@ public class GraphBrowseService {
         return new GraphData(List.copyOf(nodes.values()), List.copyOf(edges));
     }
 
-    public GraphNodeDetailResponse detail(String nodeId, int limit) {
+    /** @param types 펼칠 관계 종류. 비어 있으면 전부 */
+    public GraphNodeDetailResponse detail(String nodeId, List<GraphRelationshipType> types, int offset, int limit) {
         List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE_DETAIL, Map.of(
                 "nodeId", nodeId.strip(),
+                "types", types.stream().map(Enum::name).distinct().toList(),
+                "offset", offset,
                 "limit", limit));
         if (rows.isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Graph node not found");
@@ -76,7 +80,9 @@ public class GraphBrowseService {
                 }
             }
         }
-        return new GraphNodeDetailResponse(root, properties, List.copyOf(connections));
+        int total = row.get("total") instanceof Number value ? value.intValue() : connections.size();
+        return new GraphNodeDetailResponse(root, properties, List.copyOf(connections), total,
+                offset + connections.size() < total);
     }
 
     private static GraphData.Node node(Object value) {
