@@ -79,7 +79,7 @@ class GraphQueryTests {
                         containsInAnyOrder("S500", "MS107", "MS108")))
                 .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)].origins[*]",
                         containsInAnyOrder("PROJECT", "PROFILE")))
-                .andExpect(jsonPath("$.graph.nodes", hasSize(12)));
+                .andExpect(jsonPath("$.graph.nodes", hasSize(10)));
     }
 
     @Test
@@ -136,21 +136,21 @@ class GraphQueryTests {
         load("V001", participations, List.of());
 
         expand("Employee:V001", "types=PARTICIPATED_IN")
-                .andExpect(jsonPath("$.connections", hasSize(12)))
+                .andExpect(jsonPath("$.connections", hasSize(10)))
                 .andExpect(jsonPath("$.total", is(15)))
                 .andExpect(jsonPath("$.hasMore", is(true)));
-        expand("Employee:V001", "types=PARTICIPATED_IN&offset=12")
-                .andExpect(jsonPath("$.connections", hasSize(3)))
+        expand("Employee:V001", "types=PARTICIPATED_IN&offset=10")
+                .andExpect(jsonPath("$.connections", hasSize(5)))
                 .andExpect(jsonPath("$.connections[*].relationshipType", everyItem(is("PARTICIPATED_IN"))))
                 .andExpect(jsonPath("$.hasMore", is(false)));
     }
 
     @Test
     void rejectsInvalidParameters() throws Exception {
-        for (String query : List.of("types=DELETE_ALL", "limit=13", "limit=0", "offset=-1")) {
+        for (String query : List.of("types=DELETE_ALL", "limit=11", "limit=0", "offset=-1")) {
             mockMvc.perform(get("/api/v1/graph/nodes/Employee:V001?" + query)).andExpect(status().isBadRequest());
         }
-        mockMvc.perform(get("/api/v1/graph?limit=13")).andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/v1/graph?limit=11")).andExpect(status().isBadRequest());
     }
 
     @Test
