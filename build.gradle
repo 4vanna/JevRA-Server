@@ -27,6 +27,7 @@ dependencies {
 	runtimeOnly 'org.postgresql:postgresql'
 	testImplementation 'org.springframework.boot:spring-boot-testcontainers'
 	testImplementation 'org.testcontainers:testcontainers-postgresql'
+	testImplementation 'org.testcontainers:testcontainers-neo4j'
 	implementation 'org.springframework.boot:spring-boot-starter-data-neo4j'
 	implementation 'org.springframework.boot:spring-boot-starter-security'
 	implementation 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
@@ -39,4 +40,18 @@ dependencies {
 
 tasks.named('test') {
 	useJUnitPlatform()
+}
+
+// 실제 정규화 결과를 Neo4j에 적재하고 비교한다. 인자: JevRA-AI 폴더 (기본 ../JevRA-AI)
+tasks.register('loadGraph', JavaExec) {
+	group = 'graph'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'com.jevra.server.graph.load.GraphLoadApplication'
+}
+
+// 정답지를 Neo4j에 시험 적재하고 비교한다. 빈 DB에서 실행한다.
+tasks.register('loadGraphGold', JavaExec) {
+	group = 'graph'
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.jevra.server.graph.load.GoldGraphLoadApplication'
 }
