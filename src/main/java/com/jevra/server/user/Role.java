@@ -8,5 +8,6 @@ package com.jevra.server.user;
 public enum Role {
     PM,
     HR,
-    TEAM_LEAD
+    TEAM_LEAD,
+    EMPLOYEE
 }

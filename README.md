@@ -6,6 +6,7 @@ JevRA 서비스의 Spring Boot 백엔드 서버입니다.
 
 - Java 17
 - Gradle Wrapper 사용
+- **Docker** (테스트 실행 시 Testcontainers PostgreSQL `pgvector/pgvector:pg18` 컨테이너를 자동 기동하므로 Docker 실행 필요)
 
 ## 패키지 구조
 
@@ -29,21 +30,40 @@ com.jevra.server
 - **도메인 내부:** 요청·응답 DTO는 `<domain>/dto/`로 분리하고, Controller·Service·Repository·모델은 도메인 루트에 둡니다.
 - **리소스(`src/main/resources`):** 용도별로 분리합니다(`db/migration/`, `cypher/` 등).
 
-## 빌드
+## 빌드 및 테스트
 
 ```bash
-./gradlew build
+./gradlew clean build
 ```
+
+- 통합 테스트는 Testcontainers로 PostgreSQL(`pgvector/pgvector:pg18`) 컨테이너를 띄워 Flyway 마이그레이션과 함께 검증합니다.
+- 로컬에서 `./gradlew test` / `./gradlew build`를 실행하기 전에 **Docker(Docker Desktop 등)가 실행 중**이어야 합니다.
+
+## 로컬 DB 실행 (`JevRA-Infra`)
+
+로컬에서 서버를 띄울 때는 [`JevRA-Infra`](https://github.com/4vanna/JevRA-Infra) 저장소의 `compose.yaml`로 PostgreSQL(`pgvector`)과 Neo4j를 실행합니다.
+
+```bash
+# JevRA-Infra 저장소 루트에서 .env 설정 후 실행
+docker compose up -d
+```
+
+- PostgreSQL: `localhost:5432`
+- Neo4j: `localhost:7474` (Browser), `bolt://localhost:7687`
 
 ## 로컬 실행
 
 ```bash
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra \
+PGUSER=jevra \
+PGPASSWORD=your-password \
+NEO4J_PASSWORD=your-neo4j-password \
+JWT_SECRET=local-dev-secret-key-at-least-32-bytes \
 ./gradlew bootRun
 ```
 
 - 기본 포트: 8080
-- 현재 기본 서버 기동에는 별도 환경변수가 필요하지 않습니다.
-- DB와 AI 서버 연결 설정은 연동 작업 시 추가합니다.
+- 서버 기동 시 Flyway가 `src/main/resources/db/migration/`의 마이그레이션을 자동 적용합니다.
 
 ## 상태 확인
 
@@ -62,12 +82,18 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 
 ## 환경변수
 
-현재 기본 서버 실행에는 별도 환경변수가 필요하지 않습니다.
 사용 가능한 변수의 예시는 `.env.example`을 참고합니다.
 
 | 변수 | 기본값 | 용도 |
 |---|---|---|
 | SERVER_PORT | 8080 | 서버 실행 포트 |
+| SPRING_DATASOURCE_URL | 없음 (필수) | PostgreSQL JDBC URL (예: `jdbc:postgresql://localhost:5432/jevra`) |
+| PGUSER | 없음 (필수) | PostgreSQL 사용자명 |
+| PGPASSWORD | 없음 (필수) | PostgreSQL 비밀번호 |
+| NEO4J_URI | bolt://localhost:7687 | Neo4j Bolt URI |
+| NEO4J_USERNAME | neo4j | Neo4j 사용자명 |
+| NEO4J_PASSWORD | 없음 (필수) | Neo4j 비밀번호 |
+| AI_SERVER_URL | http://localhost:8000 | AI 서버 주소 |
 | JWT_SECRET | 없음 (필수) | Access 토큰 서명 키. 32바이트 이상 |
 | CORS_ALLOWED_ORIGINS | app://jevra,http://localhost:5173 | API 호출을 허용할 출처 (쉼표 구분) |
 
@@ -79,9 +105,6 @@ SERVER_PORT=8082 ./gradlew bootRun
 
 현재 실행 구성은 `.env` 파일을 자동으로 읽지 않습니다.
 로컬 실행 시에는 위와 같이 환경변수를 명령 앞에 지정합니다.
-
-DB와 AI 서버 연결은 아직 구현되지 않았으며,
-연결 주소와 인증정보 설정은 해당 연동 작업에서 추가합니다.
 
 
 ## Docker 실행
@@ -131,16 +154,28 @@ docker rm jevra-be-check
 현재 검증 범위는 기본 서버 기동과 HTTP 응답이며,
 DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
+## 그래프 조회 API
+
+모두 `Authorization: Bearer {accessToken}`이 필요합니다. 노드 ID는 `종류:ID` 형식입니다. (예: `EMPLOYEE:V069`)
+
+| 메서드 | 경로 | 파라미터 | 설명 |
+|---|---|---|---|
+| GET | /api/v1/graph | `centerNodeId`, `depth`(1~2, 기본 1), `limitNodes`(1~10, 기본 10), `limitEdges`(1~200, 기본 100), `nodeTypes` | 그래프 조회. 한도 때문에 일부만 반환하면 `truncated`가 `true` |
+| GET | /api/v1/graph/nodes/{nodeId} | - | 노드 상세와 종류별 이웃 수(`neighborCounts`) |
+| GET | /api/v1/graph/nodes/{nodeId}/neighbors | `types`, `limit`(1~10, 기본 10), `cursor` | 이웃 확장. `nextCursor`를 `cursor`로 보내 이어서 조회하고, `null`이면 끝 |
+
+- `nodeTypes`: `EMPLOYEE`, `PROJECT`, `SKILL`, `CLIENT`
+- `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
+- 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
+
 ## 인증 API
 
-이메일 인증 기반 회원가입과 이메일·비밀번호 로그인을 지원합니다.
+허용 도메인(`ALLOWED_EMAIL_DOMAINS`, 기본값 `sk.com`) 이메일 회원가입과 이메일·비밀번호 로그인을 지원합니다.
 로그인에 성공하면 Access 토큰(JWT, 30분)과 Refresh 토큰(14일)을 발급합니다.
 
 | 메서드 | 경로 | 인증 | 설명 |
 |---|---|---|---|
-| POST | /api/v1/auth/email/send-code | 없음 | 이메일 인증코드 발송 `{email}` |
-| POST | /api/v1/auth/email/verify | 없음 | 이메일 인증코드 확인 `{email, code}` |
-| POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role}` (role: PM, HR, TEAM_LEAD) |
+| POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role, employeeId?}` (role: PM, HR, TEAM_LEAD, EMPLOYEE) |
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
@@ -154,14 +189,15 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
   "tokenType": "Bearer",
   "expiresIn": 1800,
   "refreshToken": "랜덤 문자열",
-  "user": {"id": 1, "email": "pm@example.com", "name": "홍길동", "role": "PM"}
+  "user": {"id": 1, "email": "pm@sk.com", "name": "홍길동", "role": "PM", "employeeId": "V072"}
 }
 ```
 
 - 보호된 API는 `Authorization: Bearer {accessToken}` 헤더로 호출합니다.
 - Access 토큰이 만료되면(401) `/api/v1/auth/refresh`로 새 토큰을 받습니다. Refresh 토큰은 한 번만 쓸 수 있으며, 응답의 새 Refresh 토큰으로 교체합니다.
 - 이미 쓴 Refresh 토큰이 다시 들어오면 탈취로 보고 그 사용자의 Refresh 토큰을 모두 폐기합니다.
-- Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD` 권한으로 바뀝니다.
+- Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD`, `ROLE_EMPLOYEE` 권한으로 바뀝니다.
+- `employeeId`가 연결된 계정은 Access 토큰에 `employeeId` 클레임이 함께 포함됩니다.
 
 ### 역할별 API 제한
 
@@ -184,7 +220,10 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 
 현재는 회원가입 시 역할을 직접 선택합니다(데모용). 권한이 큰 역할(HR, 팀장 등)은 이후 가입 시 선택을 막고 HR 또는 관리자가 부여하도록 바꿀 예정입니다.
 
-### DB 테이블
+### DB 마이그레이션 (Flyway)
 
-서버 시작 시 `src/main/resources/schema.sql`이 실행되어 `users`, `refresh_tokens` 테이블이 없으면 생성합니다.
+서버 시작 시 Flyway가 `src/main/resources/db/migration/`의 마이그레이션(`V1__auth_tables.sql`, `V2__add_users_google_id.sql` 등)을 순서대로 적용합니다.
+기존 RDS 테이블이 이미 있는 환경에서는 `baseline-on-migrate=true`, `baseline-version=1` 설정으로 `V1`을 baseline으로 기록한 뒤 `V2`부터 적용합니다.
+
+- 기존 RDS에 Flyway를 최초 적용하기 전 `pg_dump` 백업을 수행하고, `V1` 기준 테이블(`users`, `refresh_tokens`, `email_verifications`)이 모두 존재하는지 확인합니다.
 

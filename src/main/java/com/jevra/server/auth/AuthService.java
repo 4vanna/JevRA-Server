@@ -31,7 +31,6 @@ public class AuthService {
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenIssuer accessTokenIssuer;
-    private final EmailVerificationService emailVerificationService;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
     private final SecureRandom secureRandom = new SecureRandom();
@@ -46,40 +45,59 @@ public class AuthService {
     public AuthService(UserRepository userRepository,
                        RefreshTokenRepository refreshTokenRepository,
                        AccessTokenIssuer accessTokenIssuer,
-                       EmailVerificationService emailVerificationService,
                        PasswordEncoder passwordEncoder,
                        AuthProperties properties,
                        DataSource dataSource) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.accessTokenIssuer = accessTokenIssuer;
-        this.emailVerificationService = emailVerificationService;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
-    /** 이메일 인증을 마친 사용자만 가입시킨다. 토큰은 발급하지 않고, 로그인할 때 발급한다. */
+    /** 허용 도메인 이메일이면 바로 가입시킨다. 토큰은 발급하지 않고, 로그인할 때 발급한다. */
     public UserResponse signup(SignupRequest request) {
-        return tx.execute(status -> doSignup(request));
+        String email = normalize(request.email());
+        String employeeId = normalizeEmployeeId(request.employeeId());
+        checkAllowedDomain(email);
+        try {
+            return tx.execute(status -> doSignup(request, email, employeeId));
+        } catch (DuplicateKeyException e) {
+            // 같은 이메일 또는 구성원 ID로 동시에 가입 요청이 들어온 경우:
+            // 트랜잭션이 롤백된 뒤 충돌 원인을 판별한다 (PostgreSQL aborted transaction 방지).
+            if (isEmployeeIdConflict(e, employeeId)) {
+                throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
+            }
+            throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
+        }
     }
 
-    private UserResponse doSignup(SignupRequest request) {
-        String email = normalize(request.email());
+    private UserResponse doSignup(SignupRequest request, String email, String employeeId) {
         if (userRepository.findByEmail(email).isPresent()) {
             throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
         }
-        emailVerificationService.checkAllowedDomain(email);
-        emailVerificationService.requireVerified(email);
-        try {
-            User user = userRepository.insert(
-                    email, passwordEncoder.encode(request.password()), request.name().trim(), request.role());
-            emailVerificationService.consume(email);
-            return UserResponse.from(user);
-        } catch (DuplicateKeyException e) {
-            // 같은 이메일로 동시에 가입 요청이 들어온 경우
-            throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
+        if (employeeId != null && userRepository.findByEmployeeId(employeeId).isPresent()) {
+            throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
         }
+        User user = userRepository.insert(
+                email,
+                passwordEncoder.encode(request.password()),
+                request.name().trim(),
+                request.role(),
+                employeeId);
+        return UserResponse.from(user);
+    }
+
+    private boolean isEmployeeIdConflict(DuplicateKeyException e, String employeeId) {
+        if (employeeId == null) {
+            return false;
+        }
+        String message = e.getMessage();
+        if (message != null && message.contains("uq_users_employee_id")) {
+            return true;
+        }
+        return userRepository.findByEmployeeId(employeeId).isPresent();
     }
 
     public TokenResponse login(LoginRequest request) {
@@ -89,10 +107,17 @@ public class AuthService {
     private TokenResponse doLogin(LoginRequest request) {
         User user = userRepository.findByEmail(normalize(request.email()))
                 .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN));
-        if (!passwordEncoder.matches(request.password(), user.passwordHash())) {
+        // 예전 Google 가입 계정처럼 비밀번호가 없는 계정은 비밀번호 로그인을 할 수 없다.
+        if (user.passwordHash() == null || !passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
         }
         return issueTokens(user);
+    }
+
+    private void checkAllowedDomain(String normalizedEmail) {
+        if (!properties.allowedEmailDomains().contains(EmailAddresses.domainOf(normalizedEmail))) {
+            throw new AuthException(HttpStatus.BAD_REQUEST, "가입할 수 없는 이메일 도메인입니다.");
+        }
     }
 
     /**
@@ -160,6 +185,14 @@ public class AuthService {
 
     private static String normalize(String email) {
         return EmailAddresses.normalize(email);
+    }
+
+    private static String normalizeEmployeeId(String employeeId) {
+        if (employeeId == null) {
+            return null;
+        }
+        String trimmed = employeeId.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String hash(String token) {

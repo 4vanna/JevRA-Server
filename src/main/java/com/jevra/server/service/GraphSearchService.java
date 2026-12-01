@@ -17,8 +17,6 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class GraphSearchService {
-    private static final int GRAPH_NEIGHBORS_PER_ROOT = 12;
-
     private final GraphSearchRepository repository;
 
     public GraphSearchService(GraphSearchRepository repository) {
@@ -87,16 +85,19 @@ public class GraphSearchService {
         }
         var employeeIds = new LinkedHashSet<String>();
         var projectIds = new LinkedHashSet<String>();
-        for (var row : results) {
-            if (row.get("employeeId") instanceof String id) {
-                employeeIds.add(id);
-            }
-            if (row.get("projectId") instanceof String id) {
-                projectIds.add(id);
-            }
-        }
         if ("project_recommendation".equals(request.intent()) && target.projectId() != null) {
             projectIds.add(target.projectId());
+        }
+        // 결과 순서대로 최대 10개까지만 그래프에 보여준다. 결과 목록은 줄이지 않는다.
+        for (var row : results) {
+            if (employeeIds.size() + projectIds.size() < GraphData.MAX_NODES
+                    && row.get("employeeId") instanceof String id) {
+                employeeIds.add(id);
+            }
+            if (employeeIds.size() + projectIds.size() < GraphData.MAX_NODES
+                    && row.get("projectId") instanceof String id) {
+                projectIds.add(id);
+            }
         }
         if (employeeIds.isEmpty() && projectIds.isEmpty()) {
             return GraphData.EMPTY;
@@ -105,34 +106,35 @@ public class GraphSearchService {
         var rows = repository.execute(Query.GRAPH_EXPAND, Map.of(
                 "employeeIds", List.copyOf(employeeIds),
                 "projectIds", List.copyOf(projectIds),
-                "graphLimit", GRAPH_NEIGHBORS_PER_ROOT));
+                "graphLimit", GraphData.MAX_NODES));
         var nodes = new LinkedHashMap<String, GraphData.Node>();
         var edges = new LinkedHashSet<GraphData.Edge>();
+        // 검색 결과를 먼저 모두 넣고, 남은 자리에 연결된 노드를 넣는다.
+        for (var row : rows) {
+            addNode(nodes, row.get("root"));
+        }
         for (var row : rows) {
             String rootId = addNode(nodes, row.get("root"));
             String neighborId = addNode(nodes, row.get("neighbor"));
             if (rootId != null && neighborId != null && row.get("relationshipType") instanceof String type) {
-                boolean outgoing = Boolean.TRUE.equals(row.get("outgoing"));
-                String source = outgoing ? rootId : neighborId;
-                String targetId = outgoing ? neighborId : rootId;
-                edges.add(new GraphData.Edge(source, targetId, type));
+                edges.add(GraphData.Edge.of(rootId, neighborId, type, Boolean.TRUE.equals(row.get("outgoing"))));
             }
         }
         return new GraphData(List.copyOf(nodes.values()), List.copyOf(edges));
     }
 
     private String addNode(Map<String, GraphData.Node> nodes, Object value) {
-        if (!(value instanceof Map<?, ?> node)) {
+        GraphData.Node node = GraphData.Node.from(value);
+        if (node == null) {
             return null;
         }
-        String id = (String) node.get("id");
-        String type = (String) node.get("type");
-        String label = (String) node.get("label");
-        if (id == null || type == null) {
-            return null;
+        if (!nodes.containsKey(node.id())) {
+            if (nodes.size() >= GraphData.MAX_NODES) {
+                return null;
+            }
+            nodes.put(node.id(), node);
         }
-        nodes.putIfAbsent(id, new GraphData.Node(id, type, label));
-        return id;
+        return node.id();
     }
 
     private static List<String> ids(List<String> values) {

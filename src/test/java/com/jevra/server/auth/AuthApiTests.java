@@ -1,9 +1,7 @@
 package com.jevra.server.auth;
 
-import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.BDDMockito.then;
-import static org.mockito.Mockito.atLeastOnce;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -12,38 +10,65 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
-import java.time.Duration;
+import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.auth.dto.SignupRequest;
+import com.jevra.server.user.Role;
+import com.jevra.server.user.User;
+import com.jevra.server.user.UserRepository;
+import java.util.Optional;
 import java.util.UUID;
+import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(TestcontainersConfiguration.class)
 class AuthApiTests {
 
     @Autowired
     MockMvc mockMvc;
 
-    /** 실제 메일 대신 목을 쓰고, 보낸 코드를 꺼내 인증에 사용한다. */
-    @MockitoBean
-    VerificationMailSender mailSender;
+    @Autowired
+    JwtDecoder jwtDecoder;
 
-    // ---------- 이메일 인증 ----------
+    @Autowired
+    JdbcClient jdbcClient;
+
+    @Autowired
+    RefreshTokenRepository refreshTokenRepository;
+
+    @Autowired
+    AccessTokenIssuer accessTokenIssuer;
+
+    @Autowired
+    PasswordEncoder passwordEncoder;
+
+    @Autowired
+    AuthProperties authProperties;
+
+    @Autowired
+    DataSource dataSource;
+
+    // ---------- 회원가입 ----------
 
     @Test
-    void 인증코드를_받아_인증하고_가입한_뒤_로그인하면_토큰이_발급된다() throws Exception {
+    void sk_com_이메일이면_인증없이_가입하고_로그인하면_토큰이_발급된다() throws Exception {
         String email = uniqueEmail();
-        sendCode(email).andExpect(status().isNoContent());
-        verify(email, sentCode(email)).andExpect(status().isNoContent());
 
         // 가입 응답에는 토큰이 없다.
         signup(email, "password123", "HR")
@@ -65,63 +90,26 @@ class AuthApiTests {
     }
 
     @Test
-    void 허용되지_않은_도메인이면_코드를_보내지_않고_400() throws Exception {
-        sendCode("user-" + UUID.randomUUID() + "@gmail.com").andExpect(status().isBadRequest());
-        then(mailSender).shouldHaveNoInteractions();
+    void sk_com이_아닌_도메인은_가입할수없다() throws Exception {
+        signup("user-" + UUID.randomUUID() + "@gmail.com", "password123", "PM").andExpect(status().isBadRequest());
+        signup("user-" + UUID.randomUUID() + "@example.com", "password123", "PM").andExpect(status().isBadRequest());
+        // 하위 도메인이나 비슷한 이름도 막는다.
+        signup("user-" + UUID.randomUUID() + "@mail.sk.com", "password123", "PM").andExpect(status().isBadRequest());
+        signup("user-" + UUID.randomUUID() + "@notsk.com", "password123", "PM").andExpect(status().isBadRequest());
     }
 
     @Test
-    void 이메일_인증_없이_가입하면_403() throws Exception {
-        signup(uniqueEmail(), "password123", "PM").andExpect(status().isForbidden());
+    void 대문자_도메인도_sk_com으로_가입된다() throws Exception {
+        String local = "user-" + UUID.randomUUID();
+        signup(local + "@SK.COM", "password123", "PM")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.email").value(local + "@sk.com"));
     }
-
-    @Test
-    void 코드만_받고_인증하지_않으면_가입할수없다() throws Exception {
-        String email = uniqueEmail();
-        sendCode(email).andExpect(status().isNoContent());
-        signup(email, "password123", "PM").andExpect(status().isForbidden());
-    }
-
-    @Test
-    void 인증코드가_틀리면_400이고_5번_틀리면_막힌다() throws Exception {
-        String email = uniqueEmail();
-        sendCode(email).andExpect(status().isNoContent());
-        String wrong = sentCode(email).equals("000000") ? "111111" : "000000";
-
-        for (int i = 0; i < 5; i++) {
-            verify(email, wrong).andExpect(status().isBadRequest());
-        }
-        // 횟수를 넘기면 맞는 코드도 거부된다.
-        verify(email, sentCode(email)).andExpect(status().isTooManyRequests());
-    }
-
-    @Test
-    void 인증코드를_바로_다시_요청하면_429() throws Exception {
-        String email = uniqueEmail();
-        sendCode(email).andExpect(status().isNoContent());
-        sendCode(email).andExpect(status().isTooManyRequests());
-    }
-
-    @Test
-    void 이미_가입된_이메일로_코드를_요청하면_409() throws Exception {
-        String email = uniqueEmail();
-        signupVerified(email, "password123", "PM").andExpect(status().isCreated());
-        sendCode(email).andExpect(status().isConflict());
-    }
-
-    @Test
-    void 인증코드_형식이_잘못되면_400() throws Exception {
-        String email = uniqueEmail();
-        sendCode(email).andExpect(status().isNoContent());
-        verify(email, "12ab").andExpect(status().isBadRequest());
-    }
-
-    // ---------- 회원가입·로그인 ----------
 
     @Test
     void 팀장으로_가입하면_토큰과_내정보에_팀장_역할이_담긴다() throws Exception {
         String email = uniqueEmail();
-        signupVerified(email, "password123", "TEAM_LEAD")
+        signup(email, "password123", "TEAM_LEAD")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("TEAM_LEAD"));
         String accessToken = read(login(email, "password123").andReturn(), "$.accessToken");
@@ -132,27 +120,113 @@ class AuthApiTests {
     }
 
     @Test
+    void 일반_구성원_역할로_가입하면_토큰과_내정보에_EMPLOYEE_역할이_담긴다() throws Exception {
+        String email = uniqueEmail();
+        signup(email, "password123", "EMPLOYEE")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+
+        String accessToken = read(login(email, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("role")).isEqualTo("EMPLOYEE");
+        assertThat(jwt.hasClaim("employeeId")).isFalse();
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId로_가입하면_응답과_Access_토큰과_내정보에_employeeId가_포함된다() throws Exception {
+        String email = uniqueEmail();
+        String employeeId = uniqueEmployeeId();
+
+        signup(email, "password123", "EMPLOYEE", " " + employeeId + " ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.role").value("EMPLOYEE"))
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+
+        MvcResult loginResult = login(email, "password123")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.employeeId").value(employeeId))
+                .andReturn();
+        String accessToken = read(loginResult, "$.accessToken");
+
+        Jwt jwt = jwtDecoder.decode(accessToken);
+        assertThat(jwt.getClaimAsString("employeeId")).isEqualTo(employeeId);
+
+        mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value(employeeId));
+    }
+
+    @Test
+    void 같은_employeeId로_두_계정이_가입하면_409() throws Exception {
+        String employeeId = uniqueEmployeeId();
+        signup(uniqueEmail(), "password123", "EMPLOYEE", employeeId).andExpect(status().isCreated());
+        signup(uniqueEmail(), "password456", "PM", employeeId).andExpect(status().isConflict());
+    }
+
+    @Test
+    void employeeId가_비어있으면_null로_저장되고_여러_계정이_가입할수있다() throws Exception {
+        signup(uniqueEmail(), "password123", "PM", "   ")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+        signup(uniqueEmail(), "password123", "HR", "")
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").isEmpty());
+    }
+
+    @Test
+    void employeeId가_20자를_넘으면_400() throws Exception {
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V".repeat(21))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void 없는_역할로_가입하면_400() throws Exception {
-        signupVerified(uniqueEmail(), "password123", "ADMIN").andExpect(status().isBadRequest());
+        signup(uniqueEmail(), "password123", "ADMIN").andExpect(status().isBadRequest());
     }
 
     @Test
-    void 가입이_끝나면_같은_인증으로_다시_가입할수없다() throws Exception {
+    void 같은_이메일로_다시_가입하면_409() throws Exception {
         String email = uniqueEmail();
-        signupVerified(email, "password123", "PM").andExpect(status().isCreated());
+        signup(email, "password123", "PM").andExpect(status().isCreated());
         signup(email, "password456", "PM").andExpect(status().isConflict());
-    }
-
-    @Test
-    void 비밀번호가_틀리면_401() throws Exception {
-        String email = uniqueEmail();
-        signupVerified(email, "password123", "PM").andExpect(status().isCreated());
-        login(email, "wrong-password").andExpect(status().isUnauthorized());
     }
 
     @Test
     void 입력값이_잘못되면_400() throws Exception {
         signup("not-an-email", "short", "PM").andExpect(status().isBadRequest());
+    }
+
+    // ---------- 제거된 기능 ----------
+
+    @Test
+    void 이메일_인증과_Google_로그인_경로는_없다() throws Exception {
+        // 토큰이 필요한 경로로 바뀌었으므로 토큰 없이는 401, 토큰이 있으면 404.
+        String accessToken = read(signupAndLogin(), "$.accessToken");
+        for (String path : new String[] {
+                "/api/v1/auth/email/send-code", "/api/v1/auth/email/verify", "/api/v1/auth/google"}) {
+            mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isUnauthorized());
+            mockMvc.perform(post(path)
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{}"))
+                    .andExpect(status().isNotFound());
+        }
+    }
+
+    // ---------- 로그인·토큰 ----------
+
+    @Test
+    void 비밀번호가_틀리면_401() throws Exception {
+        String email = uniqueEmail();
+        signup(email, "password123", "PM").andExpect(status().isCreated());
+        login(email, "wrong-password").andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -210,7 +284,7 @@ class AuthApiTests {
         mockMvc.perform(post("/api/auth/login")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"email": "pm@example.com", "password": "password123"}
+                                {"email": "pm@sk.com", "password": "password123"}
                                 """))
                 .andExpect(status().isUnauthorized());
 
@@ -218,30 +292,61 @@ class AuthApiTests {
                 .andExpect(status().isNotFound());
     }
 
+    @Test
+    void 동시_가입_경합으로_유니크_제약이_충돌해도_트랜잭션_롤백후_409를_반환한다() throws Exception {
+        String existingEmail = uniqueEmail();
+        String existingEmployeeId = uniqueEmployeeId();
+        signup(existingEmail, "password123", "EMPLOYEE", existingEmployeeId)
+                .andExpect(status().isCreated());
+
+        // 트랜잭션 안의 사전 조회만 통과시켜 실제 PostgreSQL UNIQUE 제약 충돌(트랜잭션 abort)을 재현한다.
+        UserRepository racingRepository = new UserRepository(jdbcClient) {
+            @Override
+            public Optional<User> findByEmail(String email) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmail(email);
+            }
+
+            @Override
+            public Optional<User> findByEmployeeId(String employeeId) {
+                if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                    return Optional.empty();
+                }
+                return super.findByEmployeeId(employeeId);
+            }
+        };
+        AuthService racingAuthService = new AuthService(
+                racingRepository,
+                refreshTokenRepository,
+                accessTokenIssuer,
+                passwordEncoder,
+                authProperties,
+                dataSource);
+
+        // 1) employeeId 유니크 경합 → 409 "이미 연결된 구성원 ID입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(uniqueEmail(), "password123", "테스터", Role.EMPLOYEE, existingEmployeeId)))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 연결된 구성원 ID입니다.");
+                });
+
+        // 2) employeeId가 포함된 이메일 유니크 경합 → 롤백 후 조회가 25P02 없이 수행되어 409 "이미 가입된 이메일입니다."
+        assertThatThrownBy(() -> racingAuthService.signup(
+                new SignupRequest(existingEmail, "password123", "테스터", Role.EMPLOYEE, uniqueEmployeeId())))
+                .isInstanceOf(AuthException.class)
+                .satisfies(ex -> {
+                    AuthException authEx = (AuthException) ex;
+                    assertThat(authEx.getStatus()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(authEx.getMessage()).isEqualTo("이미 가입된 이메일입니다.");
+                });
+    }
+
     // ---------- 헬퍼 ----------
-
-    private ResultActions sendCode(String email) throws Exception {
-        return mockMvc.perform(post("/api/v1/auth/email/send-code")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email": "%s"}
-                        """.formatted(email)));
-    }
-
-    private ResultActions verify(String email, String code) throws Exception {
-        return mockMvc.perform(post("/api/v1/auth/email/verify")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                        {"email": "%s", "code": "%s"}
-                        """.formatted(email, code)));
-    }
-
-    /** 목 메일 발송기에 마지막으로 전달된 인증코드. */
-    private String sentCode(String email) {
-        ArgumentCaptor<String> code = ArgumentCaptor.forClass(String.class);
-        then(mailSender).should(atLeastOnce()).send(eq(email), code.capture(), any(Duration.class));
-        return code.getValue();
-    }
 
     private ResultActions signup(String email, String password, String role) throws Exception {
         return mockMvc.perform(post("/api/v1/auth/signup")
@@ -251,16 +356,17 @@ class AuthApiTests {
                         """.formatted(email, password, role)));
     }
 
-    /** 코드 요청 → 인증 → 가입까지 한 번에. */
-    private ResultActions signupVerified(String email, String password, String role) throws Exception {
-        sendCode(email).andExpect(status().isNoContent());
-        verify(email, sentCode(email)).andExpect(status().isNoContent());
-        return signup(email, password, role);
+    private ResultActions signup(String email, String password, String role, String employeeId) throws Exception {
+        return mockMvc.perform(post("/api/v1/auth/signup")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                        {"email": "%s", "password": "%s", "name": "테스트", "role": "%s", "employeeId": "%s"}
+                        """.formatted(email, password, role, employeeId)));
     }
 
     private MvcResult signupAndLogin() throws Exception {
         String email = uniqueEmail();
-        signupVerified(email, "password123", "PM").andExpect(status().isCreated());
+        signup(email, "password123", "PM").andExpect(status().isCreated());
         return login(email, "password123").andExpect(status().isOk()).andReturn();
     }
 
@@ -285,6 +391,10 @@ class AuthApiTests {
     }
 
     private static String uniqueEmail() {
-        return "user-" + UUID.randomUUID() + "@example.com";
+        return "user-" + UUID.randomUUID() + "@sk.com";
+    }
+
+    private static String uniqueEmployeeId() {
+        return "V" + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
     }
 }

@@ -1,7 +1,5 @@
 package com.jevra.server.auth;
 
-import com.jevra.server.auth.dto.EmailCodeSendRequest;
-import com.jevra.server.auth.dto.EmailCodeVerifyRequest;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.RefreshRequest;
 import com.jevra.server.auth.dto.SignupRequest;
@@ -21,28 +19,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class AuthController {
 
     private final AuthService authService;
-    private final EmailVerificationService emailVerificationService;
 
-    public AuthController(AuthService authService, EmailVerificationService emailVerificationService) {
+    public AuthController(AuthService authService) {
         this.authService = authService;
-        this.emailVerificationService = emailVerificationService;
     }
 
-    /** 1단계: 도메인 검사 후 인증코드 메일 발송. */
-    @PostMapping("/email/send-code")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void sendCode(@Valid @RequestBody EmailCodeSendRequest request) {
-        emailVerificationService.sendCode(request.email());
-    }
-
-    /** 2단계: 인증코드 확인. */
-    @PostMapping("/email/verify")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void verify(@Valid @RequestBody EmailCodeVerifyRequest request) {
-        emailVerificationService.verify(request.email(), request.code());
-    }
-
-    /** 3단계: 인증된 이메일로 비밀번호를 정하고 가입. 토큰은 로그인할 때 발급한다. */
+    /** 허용 도메인(sk.com) 이메일과 비밀번호로 바로 가입. 토큰은 로그인할 때 발급한다. */
     @PostMapping("/signup")
     @ResponseStatus(HttpStatus.CREATED)
     public UserResponse signup(@Valid @RequestBody SignupRequest request) {

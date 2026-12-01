@@ -73,6 +73,58 @@ class GraphSearchServiceTests {
     }
 
     @Test
+    void showsTenNodesInResultOrderButKeepsAllResults() {
+        List<Map<String, Object>> results = java.util.stream.IntStream.range(0, 20)
+                .mapToObj(i -> Map.<String, Object>of("employeeId", "V" + (100 + i))).toList();
+        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(results);
+        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.GRAPH_EXPAND), anyMap()))
+                .thenAnswer(call -> {
+                    Map<String, Object> parameters = call.getArgument(1);
+                    return ((List<?>) parameters.get("employeeIds")).stream().map(id -> Map.of(
+                            "root", node("EMPLOYEE:" + id, "EMPLOYEE"),
+                            "neighbor", node("PROJECT:P" + id, "PROJECT"),
+                            "relationshipType", "PARTICIPATED_IN",
+                            "outgoing", true)).toList();
+                });
+
+        var response = service.search(employeeSearch());
+
+        assertThat(response.results()).hasSize(20);
+        assertThat(response.graph().nodes()).hasSize(10)
+                .extracting(com.jevra.server.dto.GraphData.Node::type).containsOnly("EMPLOYEE");
+        assertThat(response.graph().nodes().get(0).id()).isEqualTo("EMPLOYEE:V100");
+        assertThat(response.graph().edges()).isEmpty();
+    }
+
+    @Test
+    void fillsRemainingSlotsWithNeighbors() {
+        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap()))
+                .thenReturn(List.of(Map.of("employeeId", "V001")));
+        List<Map<String, Object>> rows = java.util.stream.IntStream.range(0, 20).mapToObj(i -> Map.<String, Object>of(
+                "root", node("EMPLOYEE:V001", "EMPLOYEE"),
+                "neighbor", node("PROJECT:P" + i, "PROJECT"),
+                "relationshipType", "PARTICIPATED_IN",
+                "outgoing", true)).toList();
+        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.GRAPH_EXPAND), anyMap())).thenReturn(rows);
+
+        var graph = service.search(employeeSearch()).graph();
+
+        assertThat(graph.nodes()).hasSize(10);
+        assertThat(graph.edges()).hasSize(9);
+    }
+
+    private static GraphSearchRequest employeeSearch() {
+        Filters filters = new Filters(List.of("S001"), null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null);
+        return new GraphSearchRequest("query", null, "employee_search", "conditions",
+                filters, Target.EMPTY, List.of(), 20);
+    }
+
+    private static Map<String, Object> node(String id, String type) {
+        return Map.of("id", id, "type", type, "label", id);
+    }
+
+    @Test
     void usesTargetForDetailIntent() {
         when(repository.execute(Query.PROJECT_DETAIL, Map.of("projectId", "P0001"))).thenReturn(List.of());
         GraphSearchRequest request = new GraphSearchRequest(
