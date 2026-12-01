@@ -6,6 +6,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -70,8 +71,33 @@ class GraphBrowseServiceTests {
     }
 
     @Test
+    void stopsReadingWhenEdgesAreTruncated() {
+        center();
+        browseReturns(projects(4));
+
+        assertThat(service.browse("V001", 2, 10, 3, List.of()).truncated()).isTrue();
+        verify(repository, times(1)).execute(eq(Query.GRAPH_BROWSE), anyMap());
+        // 중심 노드를 찾을 때는 이웃 수를 세지 않는다.
+        verify(repository, never()).execute(eq(Query.GRAPH_NODE_DETAIL), anyMap());
+    }
+
+    @Test
+    void readsOnceMoreWhenEdgesExactlyFillTheLimit() {
+        center();
+        var first = row("EMPLOYEE:V001", "PROJECT:P0", "PARTICIPATED_IN");
+        var second = row("PROJECT:P0", "CLIENT:C02", "FOR_CLIENT");
+        when(repository.execute(eq(Query.GRAPH_BROWSE), anyMap()))
+                .thenReturn(List.of(first)).thenReturn(List.of(first, second));
+
+        var response = service.browse("V001", 2, 10, 1, List.of());
+
+        assertThat(response.edges()).hasSize(1);
+        assertThat(response.truncated()).isTrue();
+    }
+
+    @Test
     void returnsEmptyGraphForUnknownCenter() {
-        when(repository.execute(eq(Query.GRAPH_NODE_DETAIL), anyMap())).thenReturn(List.of());
+        when(repository.execute(eq(Query.GRAPH_NODE), anyMap())).thenReturn(List.of());
 
         assertThat(service.browse("missing", 1, 10, 100, List.of()).nodes()).isEmpty();
         verify(repository, never()).execute(eq(Query.GRAPH_BROWSE), anyMap());
@@ -110,7 +136,7 @@ class GraphBrowseServiceTests {
     }
 
     private void center() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001")))
+        when(repository.execute(Query.GRAPH_NODE, Map.of("nodeId", "V001")))
                 .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"))));
     }
 

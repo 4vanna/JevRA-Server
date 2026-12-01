@@ -27,20 +27,23 @@ CALL {
                            neighbor.companyId, neighbor.standardId, neighbor.id, elementId(neighbor))) AS neighborKey
     WHERE neighbor IS NOT NULL
     // 같은 프로젝트에 여러 번 참여해도 한 번만 보여준다.
-    WITH {
-             node: {id: neighborType + ':' + neighborKey, type: neighborType,
-                    label: coalesce(neighbor.name, neighbor.title, neighborKey),
-                    properties: properties(neighbor)},
-             relationshipType: type(relationship),
-             outgoing: startNode(relationship) = node
-         } AS connection,
+    WITH neighbor, neighborType, neighborKey,
+         type(relationship) AS relationshipType, startNode(relationship) = node AS outgoing,
          max(coalesce(relationship.ongoing, false)) AS ongoing,
          max(coalesce(toString(relationship.startDate), '')) AS startDate
     // 노드 수가 제한되므로 프로젝트·고객사를 먼저, 그 안에서 진행 중이거나 최근인 것을 먼저 보여준다.
-    ORDER BY CASE connection.relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
-             ongoing DESC, startDate DESC, connection.node.id
-    WITH collect(connection) AS allConnections
-    RETURN allConnections[$offset..$offset + $limit] AS connections, size(allConnections) AS total
+    ORDER BY CASE relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
+             ongoing DESC, startDate DESC, neighborType + ':' + neighborKey
+    // 이번에 돌려줄 것만 속성을 읽는다.
+    WITH collect({neighbor: neighbor, type: neighborType, key: neighborKey,
+                  relationshipType: relationshipType, outgoing: outgoing}) AS found
+    RETURN [item IN found[$offset..$offset + $limit] | {
+               node: {id: item.type + ':' + item.key, type: item.type,
+                      label: coalesce(item.neighbor.name, item.neighbor.title, item.key),
+                      properties: properties(item.neighbor)},
+               relationshipType: item.relationshipType,
+               outgoing: item.outgoing
+           }] AS connections, size(found) AS total
 }
 RETURN {id: nodeType + ':' + nodeKey, type: nodeType,
         label: coalesce(node.name, node.title, nodeKey)} AS node,

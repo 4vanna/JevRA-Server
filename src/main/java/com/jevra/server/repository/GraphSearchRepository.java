@@ -10,9 +10,7 @@ import org.neo4j.driver.exceptions.ServiceUnavailableException;
 import org.neo4j.driver.exceptions.SessionExpiredException;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.neo4j.core.Neo4jClient;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Repository;
-import org.springframework.web.server.ResponseStatusException;
 
 @Repository
 public class GraphSearchRepository {
@@ -23,6 +21,7 @@ public class GraphSearchRepository {
         PROJECT_RECOMMENDATION("project-recommendation.cypher"),
         GRAPH_EXPAND("graph-expand.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
+        GRAPH_NODE("graph-node.cypher"),
         GRAPH_NODE_DETAIL("graph-node-detail.cypher"),
         GRAPH_NODE_NEIGHBORS("graph-node-neighbors.cypher");
 
@@ -53,7 +52,7 @@ public class GraphSearchRepository {
             return List.copyOf(neo4j.query(templates.get(query)).bindAll(parameters).fetch().all());
         } catch (RuntimeException e) {
             if (isUnavailable(e)) {
-                throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Neo4j is unavailable", e);
+                throw new GraphUnavailableException(e);
             }
             throw e;
         }

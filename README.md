@@ -154,6 +154,20 @@ docker rm jevra-be-check
 현재 검증 범위는 기본 서버 기동과 HTTP 응답이며,
 DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
+## 그래프 조회 API
+
+모두 `Authorization: Bearer {accessToken}`이 필요합니다. 노드 ID는 `종류:ID` 형식입니다. (예: `EMPLOYEE:V069`)
+
+| 메서드 | 경로 | 파라미터 | 설명 |
+|---|---|---|---|
+| GET | /api/v1/graph | `centerNodeId`, `depth`(1~2, 기본 1), `limitNodes`(1~10, 기본 10), `limitEdges`(1~200, 기본 100), `nodeTypes` | 그래프 조회. 한도 때문에 일부만 반환하면 `truncated`가 `true` |
+| GET | /api/v1/graph/nodes/{nodeId} | - | 노드 상세와 종류별 이웃 수(`neighborCounts`) |
+| GET | /api/v1/graph/nodes/{nodeId}/neighbors | `types`, `limit`(1~10, 기본 10), `cursor` | 이웃 확장. `nextCursor`를 `cursor`로 보내 이어서 조회하고, `null`이면 끝 |
+
+- `nodeTypes`: `EMPLOYEE`, `PROJECT`, `SKILL`, `CLIENT`
+- `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
+- 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
+
 ## 인증 API
 
 허용 도메인(`ALLOWED_EMAIL_DOMAINS`, 기본값 `sk.com`) 이메일 회원가입과 이메일·비밀번호 로그인을 지원합니다.

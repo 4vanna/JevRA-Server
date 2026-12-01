@@ -141,6 +141,8 @@ class GraphQueryTests {
         expand("EMPLOYEE:V001", "types=PARTICIPATED_IN")
                 .andExpect(jsonPath("$.nodes[*].id", is(List.of("PROJECT:P1001"))))
                 .andExpect(jsonPath("$.nodes[0].label", is("P1001")))
+                .andExpect(jsonPath("$.nodes[0].type", is("PROJECT")))
+                .andExpect(jsonPath("$.nodes[0].properties.projectId", is("P1001")))
                 .andExpect(jsonPath("$.edges[0].id", is("EMPLOYEE:V001-PARTICIPATED_IN-PROJECT:P1001")))
                 .andExpect(jsonPath("$.edges[0].source", is("EMPLOYEE:V001")))
                 .andExpect(jsonPath("$.edges[0].target", is("PROJECT:P1001")))

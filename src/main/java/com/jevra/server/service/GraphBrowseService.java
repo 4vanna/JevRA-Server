@@ -53,7 +53,8 @@ public class GraphBrowseService {
             for (var row : rows) {
                 truncated |= !add(row, nodes, edges, limitNodes, limitEdges);
             }
-            if (nodes.size() == before) {
+            // 관계가 한도만큼 찼어도 남은 것이 있는지 모르면 한 번 더 읽어 truncated를 정한다.
+            if (nodes.size() == before || (truncated && edges.size() >= limitEdges)) {
                 break;
             }
         }
@@ -138,8 +139,8 @@ public class GraphBrowseService {
     }
 
     private GraphData.Node findNode(String nodeId) {
-        Map<String, Object> row = findDetail(nodeId);
-        return row == null ? null : GraphData.Node.from(row.get("node"));
+        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE, Map.of("nodeId", nodeId.strip()));
+        return rows.isEmpty() ? null : GraphData.Node.from(rows.get(0).get("node"));
     }
 
     private Map<String, Object> findDetail(String nodeId) {
