@@ -55,12 +55,15 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
                         WHERE toString(domainId) IN $domainIds))
             AND (size($projectIds) = 0
                  OR toString(coalesce(project.projectId, project.id)) IN $projectIds)
+            // 날짜를 모르는 참여는 기간 검색에서 제외한다. 진행 중이면 끝나지 않은 것으로 본다.
+            // 종료일을 몰라도 기간 시작 이후에 시작했으면 기간과 겹치는 것이 확실하다.
+            AND (($periodFrom IS NULL AND $periodTo IS NULL) OR participation.startDate IS NOT NULL)
             AND ($periodFrom IS NULL
-                 OR CASE WHEN participation.endDate IS NULL THEN '9999-12'
-                         ELSE substring(toString(participation.endDate), 0, 7) END >= $periodFrom)
+                 OR participation.ongoing
+                 OR substring(toString(participation.startDate), 0, 7) >= $periodFrom
+                 OR substring(toString(participation.endDate), 0, 7) >= $periodFrom)
             AND ($periodTo IS NULL
-                 OR CASE WHEN participation.startDate IS NULL THEN '0000-01'
-                         ELSE substring(toString(participation.startDate), 0, 7) END <= $periodTo)
+                 OR substring(toString(participation.startDate), 0, 7) <= $periodTo)
             AND (size($clientIds) = 0 OR EXISTS {
                 MATCH (project)-[:FOR_CLIENT]->(client)
                 WHERE toString(coalesce(client.clientId, client.companyId, client.id)) IN $clientIds
@@ -70,6 +73,7 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
 RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
        employee.name AS name,
        coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears) AS careerYears
-ORDER BY careerYears DESC, employeeId
+// DESC는 null을 맨 앞에 두므로 경력을 모르는 직원은 뒤로 보낸다.
+ORDER BY coalesce(careerYears, -1) DESC, employeeId
 LIMIT $limit
 

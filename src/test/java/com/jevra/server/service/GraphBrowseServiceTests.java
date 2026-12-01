@@ -60,7 +60,7 @@ class GraphBrowseServiceTests {
 
     @Test
     void returnsNodePropertiesAndConnections() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001", "limit", 10)))
+        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001", "types", List.of(), "offset", 0, "limit", 10)))
                 .thenReturn(List.of(Map.of(
                         "node", Map.of("id", "Employee:V001", "type", "Employee", "label", "홍길동"),
                         "properties", Map.of("employeeId", "V001"),
@@ -69,7 +69,7 @@ class GraphBrowseServiceTests {
                                 "relationshipType", "HAS_SKILL",
                                 "outgoing", true)))));
 
-        var response = service.detail("V001", 10);
+        var response = service.detail("V001", List.of(), 0, 10);
 
         assertThat(response.properties()).containsEntry("employeeId", "V001");
         assertThat(response.connections()).hasSize(1);
@@ -77,12 +77,12 @@ class GraphBrowseServiceTests {
 
     @Test
     void returnsNotFoundForUnknownNode() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "limit", 10)))
+        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "types", List.of(), "offset", 0, "limit", 10)))
                 .thenReturn(List.of());
 
-        assertThatThrownBy(() -> service.detail("missing", 10))
+        assertThatThrownBy(() -> service.detail("missing", List.of(), 0, 10))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("404");
-        verify(repository).execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "limit", 10));
+        verify(repository).execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "missing", "types", List.of(), "offset", 0, "limit", 10));
     }
 }

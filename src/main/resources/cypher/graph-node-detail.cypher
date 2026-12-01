@@ -14,6 +14,7 @@ WITH node, nodeType, nodeKey LIMIT 1
 CALL {
     WITH node
     OPTIONAL MATCH (node)-[relationship]-(neighbor)
+    WHERE size($types) = 0 OR type(relationship) IN $types
     WITH node, relationship, neighbor,
          CASE
              WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee THEN 'Employee'
@@ -37,9 +38,10 @@ CALL {
     // 노드 수가 제한되므로 프로젝트·고객사를 먼저, 그 안에서 진행 중이거나 최근인 것을 먼저 보여준다.
     ORDER BY CASE connection.relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
              ongoing DESC, startDate DESC, connection.node.id
-    RETURN collect(connection)[0..$limit] AS connections
+    WITH collect(connection) AS allConnections
+    RETURN allConnections[$offset..$offset + $limit] AS connections, size(allConnections) AS total
 }
 RETURN {id: nodeType + ':' + nodeKey, type: nodeType,
         label: coalesce(node.name, node.title, nodeKey)} AS node,
        properties(node) AS properties,
-       connections
+       connections, total
