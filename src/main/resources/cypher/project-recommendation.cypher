@@ -12,6 +12,8 @@ UNWIND requiredSkillIds AS requiredSkillId
 MATCH (employee)
 WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
   AND coalesce(employee.employeeId, employee.id) IS NOT NULL
+  // 다른 조건으로 먼저 찾은 사람이 있으면 그 안에서만 찾는다.
+  AND ($employeeIds IS NULL OR toString(coalesce(employee.employeeId, employee.id)) IN $employeeIds)
   AND (
       EXISTS {
           MATCH (employee)-[:HAS_SKILL]->(skill)

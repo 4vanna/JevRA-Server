@@ -168,6 +168,24 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
 - 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
 
+## 그래프 검색 API
+
+`POST /api/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다.
+
+| intent | 조회 |
+|---|---|
+| `employee_search` | 조건에 맞는 직원 |
+| `similar_experience` | `target.similarToProjectId`가 있으면 그 프로젝트와 기술이 겹치는 직원(다른 조건도 함께 적용), 없으면 조건에 맞는 직원 |
+| `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
+| `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
+| `available_staff`, `short_term_support`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+
+- 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
+- 직원 결과에는 후보 랭킹 근거(`memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`, `jobId`는 `null`, `skillsetIds`는 빈 목록입니다.
+- `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
+- `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
+- 직무·스킬셋·자격·직급·팀은 그래프에 적재되지 않아, 이 조건이 있으면 결과가 나오지 않습니다.
+
 ## 인증 API
 
 허용 도메인(`ALLOWED_EMAIL_DOMAINS`, 기본값 `sk.com`) 이메일 회원가입과 이메일·비밀번호 로그인을 지원합니다.
