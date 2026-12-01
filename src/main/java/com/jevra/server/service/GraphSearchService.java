@@ -121,7 +121,7 @@ public class GraphSearchService {
     }
 
     /** 결과 순서대로 최대 10개까지만 그래프에 보여준다. 결과 목록은 줄이지 않는다. */
-    private GraphData graph(List<Map<String, Object>> results) {
+    public GraphData graph(List<Map<String, Object>> results) {
         var ids = new LinkedHashSet<String>();
         for (var row : results) {
             if (row.get("employeeId") instanceof String id) {

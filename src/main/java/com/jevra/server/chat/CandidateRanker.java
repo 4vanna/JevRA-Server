@@ -27,11 +27,15 @@ public class CandidateRanker {
         this.ai = ai;
     }
 
+    public static boolean ranks(String intent) {
+        return RANKED_INTENTS.contains(intent);
+    }
+
     /** @return 후보 전원. 랭킹하지 않았으면 조회 순서 그대로이고 적합도는 null */
     public List<Ranked> rank(String question, LocalDate askedAt, Map<String, Object> query,
                              List<Candidate> candidates) {
         if (candidates.size() < 2 || !(query.get("intent") instanceof String intent)
-                || !RANKED_INTENTS.contains(intent)) {
+                || !ranks(intent)) {
             return unranked(candidates);
         }
         try {

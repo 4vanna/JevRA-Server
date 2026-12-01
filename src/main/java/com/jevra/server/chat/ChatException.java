@@ -28,6 +28,11 @@ public class ChatException extends RuntimeException {
                 "지금은 답변할 수 없습니다. 잠시 후 다시 시도해 주세요.", cause);
     }
 
+    public static ChatException graphUnavailable(Throwable cause) {
+        return new ChatException(HttpStatus.SERVICE_UNAVAILABLE, "GRAPH_UNAVAILABLE",
+                "그래프 데이터베이스에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요.", cause);
+    }
+
     public HttpStatus getStatus() {
         return status;
     }

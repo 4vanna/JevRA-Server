@@ -45,6 +45,7 @@ class ChatApiTests {
     static void properties(DynamicPropertyRegistry registry) {
         registry.add("ai.server-url", AI::url);
         registry.add("ai.chat.read-timeout", () -> "1s");
+        registry.add("spring.neo4j.uri", () -> "bolt://localhost:1");
     }
 
     @BeforeEach
@@ -96,9 +97,9 @@ class ChatApiTests {
                              {"role": "assistant", "text": "어떤 목적으로 찾으세요?", "query": {"intent": "employee_search"}}],
                  "pending": {"intent": null, "filters": {"skillIds": ["S001"]}, "clarify": "purpose", "clarifyCount": 1},
                  "option": {"label": "자바: 조건에 맞는 사람 찾기", "intent": "employee_search"}}""")
-                .andExpect(status().isOk())
-                // 조회는 #61 다음에 연결한다.
-                .andExpect(jsonPath("$.reason", is("SEARCH_NOT_READY")));
+                // 이 테스트에는 Neo4j가 없다. 조회는 ChatSearchTests에서 확인한다.
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code", is("GRAPH_UNAVAILABLE")));
 
         assertThat(sent("$.option.intent")).isEqualTo("employee_search");
         assertThat(sent("$.pending.filters.skillIds[0]")).isEqualTo("S001");
@@ -119,7 +120,11 @@ class ChatApiTests {
 
     @Test
     void returns503WhenAiFails() throws Exception {
-        for (String body : List.of("not json", "[]", "{}", "{\"type\": \"unknown\"}")) {
+        for (String body : List.of("not json", "[]", "{}", "{\"type\": \"unknown\"}",
+                "{\"type\": \"query\"}",
+                "{\"type\": \"query\", \"intent\": \"something_new\", \"filters\": {}}",
+                "{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": {\"skillIds\": \"S001\"}}",
+                "{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": {\"period\": {\"from\": \"2026-05\", \"to\": \"2026-01\"}}}")) {
             AI.body = body;
             assertError(chat(QUESTION), 503, "AI_UNAVAILABLE");
         }

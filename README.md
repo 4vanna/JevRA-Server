@@ -187,6 +187,23 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
 - 직무·스킬셋·자격·직급·팀은 그래프에 적재되지 않아, 이 조건이 있으면 결과가 나오지 않습니다.
 
+## 챗봇 API
+
+`POST /api/v1/chat` (Bearer). 앱은 질문만 보내고, 서버가 AI에 해석을 맡긴 뒤 그 조건으로 조회·랭킹까지 해서 돌려줍니다.
+
+요청: `{conversationId, question, history?, pending?, option?}`. 대화는 서버에 저장하지 않으므로 앱이 보관해 함께 보냅니다.
+
+| 응답 `type` | 내용 | 앱이 할 일 |
+|---|---|---|
+| `answer` | `status`(`OK`, `PLANNED`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
+| `clarify` | `about`, `question`, `options`, `resolved`, `pending` | 고른 보기를 `option`, 그 `label`을 `question`, 받은 `pending`을 그대로 보냄 |
+| `notice` | `reason`, `message` | 안내 표시 |
+
+- 사람 목록(2명 이상)은 AI 후보 랭킹 순서이고 `fitScore`, `fitLabel`, `reasons`, `unmet`이 함께 있습니다. 랭킹에 실패하면 조회 순서 그대로이고 값은 `null` 또는 빈 목록입니다.
+- 같은 이름의 직원이 여러 명이면 `clarify`(`about: target`)로 되묻습니다.
+- 오류는 ProblemDetail에 `code`를 담습니다: 400 `CLIENT_VALIDATION_ERROR`, 404 `CLIENT_RESOURCE_NOT_FOUND`, 503 `AI_UNAVAILABLE`, 503 `GRAPH_UNAVAILABLE`
+- AI 해석과 랭킹은 각각 최대 40초(`ai.chat.read-timeout`)까지 기다립니다.
+
 ## 인증 API
 
 허용 도메인(`ALLOWED_EMAIL_DOMAINS`, 기본값 `sk.com`) 이메일 회원가입과 이메일·비밀번호 로그인을 지원합니다.
