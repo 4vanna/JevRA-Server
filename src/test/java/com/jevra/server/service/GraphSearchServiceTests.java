@@ -2,18 +2,27 @@ package com.jevra.server.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.jevra.server.dto.GraphData;
 import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.dto.GraphSearchRequest.Filters;
 import com.jevra.server.dto.GraphSearchRequest.Target;
+import com.jevra.server.dto.GraphSearchResponse.Status;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -31,8 +40,7 @@ class GraphSearchServiceTests {
     void setUp() {
         MockitoAnnotations.openMocks(this);
         service = new GraphSearchService(repository);
-        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap()))
-                .thenReturn(List.of());
+        when(repository.execute(any(), anyMap())).thenReturn(List.of());
     }
 
     @Test
@@ -52,102 +60,152 @@ class GraphSearchServiceTests {
                 List.of("T01"),
                 5,
                 "total",
-                new Filters.Period(YearMonth.of(2021, 1), null));
-        GraphSearchRequest request = new GraphSearchRequest(
-                "query", "c-001", "employee_search", "conditions",
-                filters, Target.EMPTY, List.of(), 12);
+                new Filters.Period(YearMonth.of(2021, 1), null),
+                new Filters.Period(YearMonth.of(2027, 3), YearMonth.of(2027, 4)),
+                "ended");
 
-        service.search(request);
+        service.search(request("employee_search", filters, new Target(null, null, " V069 "), 12));
 
-        @SuppressWarnings("unchecked")
-        ArgumentCaptor<Map<String, Object>> parameters = ArgumentCaptor.forClass(Map.class);
-        verify(repository).execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), parameters.capture());
-        assertThat(parameters.getValue())
+        assertThat(parameters(Query.EMPLOYEE_SEARCH))
                 .containsEntry("skillIds", List.of("S070"))
                 .containsEntry("memberSkillIds", List.of("MS127"))
                 .containsEntry("skillMatch", "any")
                 .containsEntry("domainIds", List.of("D07", "D08"))
                 .containsEntry("periodFrom", "2021-01")
                 .containsEntry("periodTo", null)
-                .containsEntry("limit", 12);
+                .containsEntry("availableBy", "2027-04")
+                .containsEntry("employeeName", "V069")
+                .containsEntry("limit", 12)
+                .hasEntrySatisfying("endedBefore", today -> assertThat((String) today).matches("\\d{4}-\\d{2}-\\d{2}"));
+    }
+
+    @Test
+    void returnsAtMostFiftyEvenIfMoreAreAsked() {
+        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 100));
+
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 50);
+    }
+
+    @Test
+    void addsRankingEvidenceToEmployees() {
+        var employee = new HashMap<String, Object>();
+        employee.put("employeeId", "V001");
+        employee.put("careerYears", null);
+        when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(List.of(employee));
+        var projects = List.of(Map.of("projectId", "P0001"));
+        when(repository.execute(Query.CANDIDATE_EVIDENCE, Map.of("employeeIds", List.of("V001")))).thenReturn(List.of(
+                Map.of("employeeId", "V001", "memberSkillIds", List.of("MS132"), "projects", projects)));
+
+        var candidate = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null)).results().get(0);
+
+        assertThat(candidate)
+                .containsEntry("employeeId", "V001")
+                .containsEntry("careerYears", null)
+                .containsEntry("availableFrom", null)
+                .containsEntry("jobId", null)
+                .containsEntry("skillsetIds", List.of())
+                .containsEntry("memberSkillIds", List.of("MS132"))
+                .containsEntry("projects", projects);
     }
 
     @Test
     void showsTenNodesInResultOrderButKeepsAllResults() {
-        List<Map<String, Object>> results = java.util.stream.IntStream.range(0, 20)
+        List<Map<String, Object>> results = IntStream.range(0, 20)
                 .mapToObj(i -> Map.<String, Object>of("employeeId", "V" + (100 + i))).toList();
-        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(results);
-        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.GRAPH_EXPAND), anyMap()))
-                .thenAnswer(call -> {
-                    Map<String, Object> parameters = call.getArgument(1);
-                    return ((List<?>) parameters.get("employeeIds")).stream().map(id -> Map.of(
-                            "root", node("EMPLOYEE:" + id, "EMPLOYEE"),
-                            "neighbor", node("PROJECT:P" + id, "PROJECT"),
-                            "relationshipType", "PARTICIPATED_IN",
-                            "outgoing", true)).toList();
-                });
+        when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(results);
+        when(repository.execute(eq(Query.GRAPH_SEARCH_NODES), anyMap())).thenAnswer(call -> {
+            Map<String, Object> parameters = call.getArgument(1);
+            var ids = new ArrayList<Object>((List<?>) parameters.get("employeeIds"));
+            Collections.reverse(ids);
+            return ids.stream().map(id -> Map.of(
+                    "node", Map.of("id", "EMPLOYEE:" + id, "type", "EMPLOYEE", "label", id),
+                    "edges", "V100".equals(id)
+                            ? List.of(Map.of("relationshipType", "WORKED_WITH", "target", "EMPLOYEE:V101"))
+                            : List.of())).toList();
+        });
 
-        var response = service.search(employeeSearch());
+        var response = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null));
 
+        assertThat(response.status()).isEqualTo(Status.OK);
         assertThat(response.results()).hasSize(20);
-        assertThat(response.graph().nodes()).hasSize(10)
-                .extracting(com.jevra.server.dto.GraphData.Node::type).containsOnly("EMPLOYEE");
+        assertThat(response.graph().nodes()).hasSize(10).extracting(GraphData.Node::type).containsOnly("EMPLOYEE");
         assertThat(response.graph().nodes().get(0).id()).isEqualTo("EMPLOYEE:V100");
-        assertThat(response.graph().edges()).isEmpty();
+        assertThat(response.graph().edges()).containsExactly(new GraphData.Edge(
+                "EMPLOYEE:V100-WORKED_WITH-EMPLOYEE:V101", "WORKED_WITH", "EMPLOYEE:V100", "EMPLOYEE:V101"));
     }
 
     @Test
-    void fillsRemainingSlotsWithNeighbors() {
-        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap()))
-                .thenReturn(List.of(Map.of("employeeId", "V001")));
-        List<Map<String, Object>> rows = java.util.stream.IntStream.range(0, 20).mapToObj(i -> Map.<String, Object>of(
-                "root", node("EMPLOYEE:V001", "EMPLOYEE"),
-                "neighbor", node("PROJECT:P" + i, "PROJECT"),
-                "relationshipType", "PARTICIPATED_IN",
-                "outgoing", true)).toList();
-        when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.GRAPH_EXPAND), anyMap())).thenReturn(rows);
+    void findsSimilarExperienceFromAProject() {
+        service.search(request("similar_experience", Filters.EMPTY, new Target(null, "P0001", null), null));
 
-        var graph = service.search(employeeSearch()).graph();
-
-        assertThat(graph.nodes()).hasSize(10);
-        assertThat(graph.edges()).hasSize(9);
-    }
-
-    private static GraphSearchRequest employeeSearch() {
-        Filters filters = new Filters(List.of("S001"), null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null);
-        return new GraphSearchRequest("query", null, "employee_search", "conditions",
-                filters, Target.EMPTY, List.of(), 20);
-    }
-
-    private static Map<String, Object> node(String id, String type) {
-        return Map.of("id", id, "type", type, "label", id);
+        verify(repository, never()).execute(eq(Query.EMPLOYEE_SEARCH), anyMap());
+        assertThat(parameters(Query.PROJECT_RECOMMENDATION))
+                .containsEntry("projectId", "P0001")
+                .containsEntry("employeeIds", null)
+                .containsEntry("limit", 20);
     }
 
     @Test
-    void usesTargetForDetailIntent() {
-        when(repository.execute(Query.PROJECT_DETAIL, Map.of("projectId", "P0001"))).thenReturn(List.of());
-        GraphSearchRequest request = new GraphSearchRequest(
-                "query", "c-002", "project_detail", "detail",
-                Filters.EMPTY, new Target(null, "P0001"), List.of(), null);
+    void keepsOtherConditionsWhenFindingSimilarExperience() {
+        when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(List.of(Map.of("employeeId", "V001")));
 
-        service.search(request);
+        service.search(request("similar_experience", skills("S001"), new Target(null, "P0001", null), null));
 
-        verify(repository).execute(Query.PROJECT_DETAIL, Map.of("projectId", "P0001"));
+        assertThat(parameters(Query.PROJECT_RECOMMENDATION)).containsEntry("employeeIds", List.of("V001"));
+    }
+
+    @Test
+    void searchesByConditionsWhenThereIsNoProjectToCompare() {
+        service.search(request("similar_experience", skills("S001"), Target.EMPTY, null));
+
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("skillIds", List.of("S001"));
+        verify(repository, never()).execute(eq(Query.PROJECT_RECOMMENDATION), anyMap());
+    }
+
+    @Test
+    void tellsThatOtherPurposesArePlanned() {
+        for (String intent : List.of("available_staff", "short_term_support", "growth_check", "skill_distribution")) {
+            var response = service.search(request(intent, skills("S001"), Target.EMPTY, null));
+
+            assertThat(response.status()).isEqualTo(Status.PLANNED);
+            assertThat(response.message()).isNotBlank();
+            assertThat(response.results()).isEmpty();
+            assertThat(response.graph().nodes()).isEmpty();
+        }
+        verify(repository, never()).execute(any(), anyMap());
+    }
+
+    @Test
+    void requiresAnEmployeeForDetail() {
+        assertThatThrownBy(() -> service.search(request("employee_detail", Filters.EMPTY, Target.EMPTY, null)))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("target.employeeId");
     }
 
     @Test
     void rejectsAnInvertedPeriod() {
-        Filters filters = new Filters(
-                null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, new Filters.Period(YearMonth.of(2024, 2), YearMonth.of(2024, 1)));
-        GraphSearchRequest request = new GraphSearchRequest(
-                "query", null, "employee_search", "conditions",
-                filters, Target.EMPTY, List.of(), null);
+        var inverted = new Filters.Period(YearMonth.of(2024, 2), YearMonth.of(2024, 1));
+        Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, inverted, null, null);
 
-        assertThatThrownBy(() -> service.search(request))
+        assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null)))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("period.from");
     }
-}
 
+    private Map<String, Object> parameters(Query query) {
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<Map<String, Object>> parameters = ArgumentCaptor.forClass(Map.class);
+        verify(repository).execute(eq(query), parameters.capture());
+        return parameters.getValue();
+    }
+
+    private static Filters skills(String... ids) {
+        return new Filters(List.of(ids), null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null);
+    }
+
+    private static GraphSearchRequest request(String intent, Filters filters, Target target, Integer limit) {
+        return new GraphSearchRequest("query", null, intent, filters, target, List.of(), limit);
+    }
+}
