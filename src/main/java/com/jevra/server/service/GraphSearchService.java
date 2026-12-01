@@ -117,32 +117,24 @@ public class GraphSearchService {
             String rootId = addNode(nodes, row.get("root"));
             String neighborId = addNode(nodes, row.get("neighbor"));
             if (rootId != null && neighborId != null && row.get("relationshipType") instanceof String type) {
-                boolean outgoing = Boolean.TRUE.equals(row.get("outgoing"));
-                String source = outgoing ? rootId : neighborId;
-                String targetId = outgoing ? neighborId : rootId;
-                edges.add(new GraphData.Edge(source, targetId, type));
+                edges.add(GraphData.Edge.of(rootId, neighborId, type, Boolean.TRUE.equals(row.get("outgoing"))));
             }
         }
         return new GraphData(List.copyOf(nodes.values()), List.copyOf(edges));
     }
 
     private String addNode(Map<String, GraphData.Node> nodes, Object value) {
-        if (!(value instanceof Map<?, ?> node)) {
+        GraphData.Node node = GraphData.Node.from(value);
+        if (node == null) {
             return null;
         }
-        String id = (String) node.get("id");
-        String type = (String) node.get("type");
-        String label = (String) node.get("label");
-        if (id == null || type == null) {
-            return null;
-        }
-        if (!nodes.containsKey(id)) {
+        if (!nodes.containsKey(node.id())) {
             if (nodes.size() >= GraphData.MAX_NODES) {
                 return null;
             }
-            nodes.put(id, new GraphData.Node(id, type, label));
+            nodes.put(node.id(), node);
         }
-        return id;
+        return node.id();
     }
 
     private static List<String> ids(List<String> values) {

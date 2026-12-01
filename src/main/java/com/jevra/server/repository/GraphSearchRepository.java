@@ -6,6 +6,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
+import org.neo4j.driver.exceptions.ServiceUnavailableException;
+import org.neo4j.driver.exceptions.SessionExpiredException;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.stereotype.Repository;
@@ -19,7 +21,9 @@ public class GraphSearchRepository {
         PROJECT_RECOMMENDATION("project-recommendation.cypher"),
         GRAPH_EXPAND("graph-expand.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
-        GRAPH_NODE_DETAIL("graph-node-detail.cypher");
+        GRAPH_NODE("graph-node.cypher"),
+        GRAPH_NODE_DETAIL("graph-node-detail.cypher"),
+        GRAPH_NODE_NEIGHBORS("graph-node-neighbors.cypher");
 
         private final String filename;
 
@@ -44,6 +48,22 @@ public class GraphSearchRepository {
     }
 
     public List<Map<String, Object>> execute(Query query, Map<String, Object> parameters) {
-        return List.copyOf(neo4j.query(templates.get(query)).bindAll(parameters).fetch().all());
+        try {
+            return List.copyOf(neo4j.query(templates.get(query)).bindAll(parameters).fetch().all());
+        } catch (RuntimeException e) {
+            if (isUnavailable(e)) {
+                throw new GraphUnavailableException(e);
+            }
+            throw e;
+        }
+    }
+
+    private static boolean isUnavailable(Throwable error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof ServiceUnavailableException || cause instanceof SessionExpiredException) {
+                return true;
+            }
+        }
+        return false;
     }
 }

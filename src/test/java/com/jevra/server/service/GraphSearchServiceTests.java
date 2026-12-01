@@ -81,8 +81,8 @@ class GraphSearchServiceTests {
                 .thenAnswer(call -> {
                     Map<String, Object> parameters = call.getArgument(1);
                     return ((List<?>) parameters.get("employeeIds")).stream().map(id -> Map.of(
-                            "root", node("Employee:" + id, "Employee"),
-                            "neighbor", node("Project:P" + id, "Project"),
+                            "root", node("EMPLOYEE:" + id, "EMPLOYEE"),
+                            "neighbor", node("PROJECT:P" + id, "PROJECT"),
                             "relationshipType", "PARTICIPATED_IN",
                             "outgoing", true)).toList();
                 });
@@ -91,8 +91,8 @@ class GraphSearchServiceTests {
 
         assertThat(response.results()).hasSize(20);
         assertThat(response.graph().nodes()).hasSize(10)
-                .extracting(com.jevra.server.dto.GraphData.Node::type).containsOnly("Employee");
-        assertThat(response.graph().nodes().get(0).id()).isEqualTo("Employee:V100");
+                .extracting(com.jevra.server.dto.GraphData.Node::type).containsOnly("EMPLOYEE");
+        assertThat(response.graph().nodes().get(0).id()).isEqualTo("EMPLOYEE:V100");
         assertThat(response.graph().edges()).isEmpty();
     }
 
@@ -101,8 +101,8 @@ class GraphSearchServiceTests {
         when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.EMPLOYEE_SEARCH), anyMap()))
                 .thenReturn(List.of(Map.of("employeeId", "V001")));
         List<Map<String, Object>> rows = java.util.stream.IntStream.range(0, 20).mapToObj(i -> Map.<String, Object>of(
-                "root", node("Employee:V001", "Employee"),
-                "neighbor", node("Project:P" + i, "Project"),
+                "root", node("EMPLOYEE:V001", "EMPLOYEE"),
+                "neighbor", node("PROJECT:P" + i, "PROJECT"),
                 "relationshipType", "PARTICIPATED_IN",
                 "outgoing", true)).toList();
         when(repository.execute(org.mockito.ArgumentMatchers.eq(Query.GRAPH_EXPAND), anyMap())).thenReturn(rows);

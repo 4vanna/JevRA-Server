@@ -4,6 +4,7 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -137,60 +138,108 @@ class GraphQueryTests {
                 List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
         load("V002", participation("P1001", "V002:1", "2026-01-01", "2026-06-30", false));
 
-        expand("Employee:V001", "types=PARTICIPATED_IN")
-                .andExpect(jsonPath("$.connections[*].node.id", is(List.of("Project:P1001"))))
-                .andExpect(jsonPath("$.total", is(1)))
-                .andExpect(jsonPath("$.hasMore", is(false)));
-        expand("Employee:V001", "types=HAS_SKILL")
-                .andExpect(jsonPath("$.connections[*].node.id", is(List.of("Skill:S100"))));
-        expand("Employee:V001", "types=WORKED_WITH")
-                .andExpect(jsonPath("$.connections[*].node.id", is(List.of("Employee:V002"))));
-        expand("Project:P1001", "types=PARTICIPATED_IN,FOR_CLIENT")
-                .andExpect(jsonPath("$.connections[*].node.id",
-                        containsInAnyOrder("Employee:V001", "Employee:V002", "Client:C02")));
-        expand("Client:C02", "types=FOR_CLIENT")
-                .andExpect(jsonPath("$.connections[*].node.id", is(List.of("Project:P1001"))));
-        expand("Skill:S100", "types=FOR_CLIENT")
-                .andExpect(jsonPath("$.connections", hasSize(0)))
-                .andExpect(jsonPath("$.total", is(0)));
-        expand("Employee:V001", "").andExpect(jsonPath("$.total", is(3)));
+        expand("EMPLOYEE:V001", "types=PARTICIPATED_IN")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("PROJECT:P1001"))))
+                .andExpect(jsonPath("$.nodes[0].label", is("P1001")))
+                .andExpect(jsonPath("$.nodes[0].type", is("PROJECT")))
+                .andExpect(jsonPath("$.nodes[0].properties.projectId", is("P1001")))
+                .andExpect(jsonPath("$.edges[0].id", is("EMPLOYEE:V001-PARTICIPATED_IN-PROJECT:P1001")))
+                .andExpect(jsonPath("$.edges[0].source", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.edges[0].target", is("PROJECT:P1001")))
+                .andExpect(jsonPath("$.nextCursor", nullValue()));
+        expand("EMPLOYEE:V001", "types=HAS_SKILL").andExpect(jsonPath("$.nodes[*].id", is(List.of("SKILL:S100"))));
+        expand("EMPLOYEE:V001", "types=WORKED_WITH").andExpect(jsonPath("$.nodes[*].id", is(List.of("EMPLOYEE:V002"))));
+        // 프로젝트에서 펼쳐도 관계 방향은 직원 → 프로젝트다.
+        expand("PROJECT:P1001", "types=PARTICIPATED_IN,FOR_CLIENT")
+                .andExpect(jsonPath("$.nodes[*].id",
+                        containsInAnyOrder("EMPLOYEE:V001", "EMPLOYEE:V002", "CLIENT:C02")))
+                .andExpect(jsonPath("$.edges[?(@.type == 'PARTICIPATED_IN')].target",
+                        everyItem(is("PROJECT:P1001"))));
+        expand("CLIENT:C02", "types=FOR_CLIENT").andExpect(jsonPath("$.nodes[*].id", is(List.of("PROJECT:P1001"))));
+        expand("SKILL:S100", "types=FOR_CLIENT")
+                .andExpect(jsonPath("$.nodes", hasSize(0)))
+                .andExpect(jsonPath("$.nextCursor", nullValue()));
+        expand("EMPLOYEE:V001", "").andExpect(jsonPath("$.nodes", hasSize(3)));
     }
 
     @Test
-    void readsTheRestWithOffset() throws Exception {
-        var participations = new ArrayList<Participation>();
-        for (int i = 0; i < 15; i++) {
-            participations.add(participation("P" + (1000 + i), "V001:" + i, "2026-01-01", "2026-02-01", false));
-        }
-        // 같은 프로젝트의 다른 행은 한 번만 센다.
-        participations.add(participation("P1000", "V001:99", "2025-01-01", "2025-02-01", false));
-        load("V001", participations, List.of());
+    void readsTheRestWithCursor() throws Exception {
+        load("V001", projects(15), List.of());
 
-        expand("Employee:V001", "types=PARTICIPATED_IN")
-                .andExpect(jsonPath("$.connections", hasSize(10)))
-                .andExpect(jsonPath("$.total", is(15)))
-                .andExpect(jsonPath("$.hasMore", is(true)));
-        expand("Employee:V001", "types=PARTICIPATED_IN&offset=10")
-                .andExpect(jsonPath("$.connections", hasSize(5)))
-                .andExpect(jsonPath("$.connections[*].relationshipType", everyItem(is("PARTICIPATED_IN"))))
-                .andExpect(jsonPath("$.hasMore", is(false)));
+        expand("EMPLOYEE:V001", "types=PARTICIPATED_IN")
+                .andExpect(jsonPath("$.nodes", hasSize(10)))
+                .andExpect(jsonPath("$.edges", hasSize(10)))
+                .andExpect(jsonPath("$.nextCursor", is("10")));
+        expand("EMPLOYEE:V001", "types=PARTICIPATED_IN&cursor=10")
+                .andExpect(jsonPath("$.nodes", hasSize(5)))
+                .andExpect(jsonPath("$.edges[*].type", everyItem(is("PARTICIPATED_IN"))))
+                .andExpect(jsonPath("$.nextCursor", nullValue()));
+    }
+
+    @Test
+    void detailCountsNeighborsByType() throws Exception {
+        load("V001", projects(15), List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
+
+        mockMvc.perform(get("/api/v1/graph/nodes/EMPLOYEE:V001")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.id", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.type", is("EMPLOYEE")))
+                // 같은 프로젝트의 다른 행은 한 번만 센다.
+                .andExpect(jsonPath("$.neighborCounts.PROJECT", is(15)))
+                .andExpect(jsonPath("$.neighborCounts.SKILL", is(1)))
+                .andExpect(jsonPath("$.neighborCounts.CLIENT", is(0)))
+                .andExpect(jsonPath("$.properties.employeeId", is("V001")));
+        for (String path : List.of("", "/neighbors")) {
+            mockMvc.perform(get("/api/v1/graph/nodes/EMPLOYEE:NONE" + path)).andExpect(status().isNotFound());
+        }
     }
 
     @Test
     void rejectsInvalidParameters() throws Exception {
-        for (String query : List.of("types=DELETE_ALL", "limit=11", "limit=0", "offset=-1")) {
-            mockMvc.perform(get("/api/v1/graph/nodes/Employee:V001?" + query)).andExpect(status().isBadRequest());
+        for (String query : List.of("types=DELETE_ALL", "limit=11", "limit=0", "cursor=-1", "cursor=abc")) {
+            mockMvc.perform(get("/api/v1/graph/nodes/EMPLOYEE:V001/neighbors?" + query))
+                    .andExpect(status().isBadRequest());
         }
-        mockMvc.perform(get("/api/v1/graph?limit=11")).andExpect(status().isBadRequest());
+        for (String query : List.of("limitNodes=11", "limitNodes=0", "depth=0", "depth=3", "limitEdges=201",
+                "nodeTypes=TEAM")) {
+            mockMvc.perform(get("/api/v1/graph?" + query)).andExpect(status().isBadRequest());
+        }
     }
 
     @Test
-    void loadedDataIsVisibleInBrowse() throws Exception {
-        load("V001", participation("P1001", "V001:1", "2026-01-01", "2026-06-30", false));
+    void browsesAroundCenter() throws Exception {
+        load("V001", List.of(participation("P1001", "V001:1", "2026-01-01", "2026-06-30", false)),
+                List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
 
-        mockMvc.perform(get("/api/v1/graph").param("nodeId", "V001"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.nodes[*].id", containsInAnyOrder("Employee:V001", "Project:P1001")));
+        browse("centerNodeId=EMPLOYEE:V001")
+                .andExpect(jsonPath("$.truncated", is(false)))
+                .andExpect(jsonPath("$.nodes[0].id", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.nodes[*].id",
+                        containsInAnyOrder("EMPLOYEE:V001", "PROJECT:P1001", "SKILL:S100")))
+                .andExpect(jsonPath("$.nodes[0].properties.employeeId", is("V001")))
+                .andExpect(jsonPath("$.edges", hasSize(2)));
+        // 한 단계 더 가면 프로젝트의 고객사가 나온다.
+        browse("centerNodeId=EMPLOYEE:V001&depth=2")
+                .andExpect(jsonPath("$.nodes[*].id",
+                        containsInAnyOrder("EMPLOYEE:V001", "PROJECT:P1001", "SKILL:S100", "CLIENT:C02")))
+                .andExpect(jsonPath("$.edges", hasSize(3)));
+        browse("centerNodeId=EMPLOYEE:V001&depth=2&nodeTypes=SKILL")
+                .andExpect(jsonPath("$.nodes[*].id", containsInAnyOrder("EMPLOYEE:V001", "SKILL:S100")));
+        browse("").andExpect(jsonPath("$.nodes", hasSize(4))).andExpect(jsonPath("$.truncated", is(false)));
+        browse("centerNodeId=EMPLOYEE:NONE").andExpect(jsonPath("$.nodes", hasSize(0)));
+    }
+
+    @Test
+    void browseShowsAtMostTenNodes() throws Exception {
+        load("V001", projects(15), List.of());
+
+        for (String query : List.of("centerNodeId=EMPLOYEE:V001", "centerNodeId=EMPLOYEE:V001&depth=2", "")) {
+            browse(query)
+                    .andExpect(jsonPath("$.nodes", hasSize(10)))
+                    .andExpect(jsonPath("$.truncated", is(true)));
+        }
+        browse("centerNodeId=EMPLOYEE:V001&limitEdges=2")
+                .andExpect(jsonPath("$.edges", hasSize(2)))
+                .andExpect(jsonPath("$.truncated", is(true)));
     }
 
     private void assertPeriod(String period, String... employeeIds) throws Exception {
@@ -205,7 +254,21 @@ class GraphQueryTests {
     }
 
     private ResultActions expand(String nodeId, String query) throws Exception {
-        return mockMvc.perform(get("/api/v1/graph/nodes/" + nodeId + "?" + query)).andExpect(status().isOk());
+        return mockMvc.perform(get("/api/v1/graph/nodes/" + nodeId + "/neighbors?" + query)).andExpect(status().isOk());
+    }
+
+    private ResultActions browse(String query) throws Exception {
+        return mockMvc.perform(get("/api/v1/graph?" + query)).andExpect(status().isOk());
+    }
+
+    /** 프로젝트 count개에 참여하고, 첫 프로젝트에는 한 번 더 참여한다. */
+    private static List<Participation> projects(int count) {
+        var participations = new ArrayList<Participation>();
+        for (int i = 0; i < count; i++) {
+            participations.add(participation("P" + (1000 + i), "V001:" + i, "2026-01-01", "2026-02-01", false));
+        }
+        participations.add(participation("P1000", "V001:99", "2025-01-01", "2025-02-01", false));
+        return participations;
     }
 
     private void load(String employeeId, Participation participation) {
