@@ -56,9 +56,11 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
             AND (size($projectIds) = 0
                  OR toString(coalesce(project.projectId, project.id)) IN $projectIds)
             // 날짜를 모르는 참여는 기간 검색에서 제외한다. 진행 중이면 끝나지 않은 것으로 본다.
+            // 종료일을 몰라도 기간 시작 이후에 시작했으면 기간과 겹치는 것이 확실하다.
             AND (($periodFrom IS NULL AND $periodTo IS NULL) OR participation.startDate IS NOT NULL)
             AND ($periodFrom IS NULL
                  OR participation.ongoing
+                 OR substring(toString(participation.startDate), 0, 7) >= $periodFrom
                  OR substring(toString(participation.endDate), 0, 7) >= $periodFrom)
             AND ($periodTo IS NULL
                  OR substring(toString(participation.startDate), 0, 7) <= $periodTo)

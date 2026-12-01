@@ -122,6 +122,9 @@ class GraphQueryTests {
         assertPeriod("\"from\": \"2026-03\", \"to\": \"2026-03\"", "V001", "V003");
         assertPeriod("\"from\": \"2026-03\"", "V001", "V003", "V005");
         assertPeriod("\"to\": \"2025-12\"", "V003", "V004", "V006");
+        // 종료일을 몰라도 기간 시작 이후에 시작했으면 기간과 겹친다.
+        assertPeriod("\"from\": \"2024-06\"", "V001", "V003", "V004", "V005", "V006");
+        assertPeriod("\"from\": \"2025-01\", \"to\": \"2025-01\"", "V003", "V004", "V006");
         // 기간을 묻지 않으면 날짜 없는 참여도 찾는다.
         search("""
                 {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
