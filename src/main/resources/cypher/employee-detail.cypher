@@ -8,8 +8,9 @@ RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
        COLLECT {
            MATCH (employee)-[link:HAS_SKILL]->(skill)
            WITH toString(coalesce(skill.skillId, skill.id)) AS skillId, skill.name AS name, link.origin AS origin
-           ORDER BY skillId
-           WITH toLower(coalesce(name, skillId)) AS nameKey, head(collect(name)) AS name,
+           // 표기가 다르면 표준 기술(S###)의 이름을 쓴다.
+           ORDER BY CASE WHEN skillId STARTS WITH 'S' THEN 0 ELSE 1 END, skillId
+           WITH toLower(trim(coalesce(name, skillId))) AS nameKey, head(collect(trim(name))) AS name,
                 collect(DISTINCT skillId) AS skillIds, collect(DISTINCT origin) AS origins
            ORDER BY nameKey
            RETURN {skillIds: skillIds, name: name, origins: origins} AS skillInfo
@@ -22,7 +23,8 @@ RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
                roleIds: coalesce(participation.roles, []),
                skillIds: coalesce(participation.skillIds, []),
                start: participation.startDate,
-               end: participation.endDate
+               end: participation.endDate,
+               ongoing: coalesce(participation.ongoing, false)
            } AS projectInfo
            ORDER BY projectInfo.projectId
        } AS projects

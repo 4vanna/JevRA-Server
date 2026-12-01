@@ -71,6 +71,7 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
 RETURN toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
        employee.name AS name,
        coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears) AS careerYears
-ORDER BY careerYears DESC, employeeId
+// DESC는 null을 맨 앞에 두므로 경력을 모르는 직원은 뒤로 보낸다.
+ORDER BY coalesce(careerYears, -1) DESC, employeeId
 LIMIT $limit
 

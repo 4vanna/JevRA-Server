@@ -75,11 +75,39 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.results[0].projects", hasSize(60)))
                 .andExpect(jsonPath("$.results[0].skills", hasSize(61)))
                 .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)]", hasSize(1)))
+                // 보유기술 표(MS###)보다 표준 기술(S###)의 표기를 쓴다.
+                .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)].name", is(List.of("JavaScript"))))
                 .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)].skillIds[*]",
                         containsInAnyOrder("S500", "MS107", "MS108")))
                 .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)].origins[*]",
                         containsInAnyOrder("PROJECT", "PROFILE")))
                 .andExpect(jsonPath("$.graph.nodes", hasSize(10)));
+    }
+
+    @Test
+    void employeeDetailTellsOngoingFromUnknownEnd() throws Exception {
+        load("V001", List.of(
+                participation("P1001", "V001:1", "2025-01-01", null, true),
+                participation("P1002", "V001:2", "2025-01-01", null, false)), List.of());
+
+        search("""
+                {"type": "query", "intent": "employee_detail", "target": {"employeeId": "V001"}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002"))))
+                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))));
+    }
+
+    @Test
+    void employeeSearchPutsUnknownCareerLast() throws Exception {
+        var participations = List.of(participation("P1001", "a", "2026-01-01", "2026-02-01", false));
+        sync.sync(new CareerGraph(new Employee("V001", "V001", null), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V002", "V002", 3.0), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V003", "V003", 10.0), participations, List.of()), LOAD_DATE);
+
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V003", "V002", "V001"))));
     }
 
     @Test
