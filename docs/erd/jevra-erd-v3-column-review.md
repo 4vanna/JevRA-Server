@@ -315,6 +315,7 @@
 | `id` | `text` | PK | 잡 실행 식별자 |
 | `file_id` | `text` | NOT NULL, FK → `profile_file.id` | 대상 프로필 파일 |
 | `attempt` | `int` | NOT NULL | 재시도 회차 (1, 2, …) |
+| `auto_retry_count` | `int` | NOT NULL, default `0` | 일시 장애 자동 재시도 횟수 (API-019·020 `autoRetryCount`) |
 | `status` | `varchar(20)` | NOT NULL, CHECK | 잡 상태 (`QUEUED\|RUNNING\|SUCCEEDED\|FAILED`) |
 | `graph_sync_status` | `varchar(20)` | NOT NULL, CHECK | Neo4j 투영 상태 (`NOT_REQUESTED\|PENDING\|RUNNING\|SYNCED\|FAILED\|SUPERSEDED`) |
 | `catalog_version` | `text` | NOT NULL | BE가 잡 생성 시 기록하는 `standard.yml` 버전/해시 |

@@ -1,0 +1,97 @@
+package com.jevra.server.profile;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import org.springframework.http.HttpStatus;
+
+/** 경력 파일 업로드·조회 API 도메인 예외. ProblemDetail의 code 및 확장 속성(예: existingFileId)을 함께 전달한다. */
+public class ProfileFileException extends RuntimeException {
+
+    private final HttpStatus status;
+    private final String code;
+    private final Map<String, Object> properties;
+
+    public ProfileFileException(HttpStatus status, String code, String message) {
+        this(status, code, message, Map.of());
+    }
+
+    public ProfileFileException(
+            HttpStatus status,
+            String code,
+            String message,
+            Map<String, Object> properties
+    ) {
+        super(message);
+        this.status = status;
+        this.code = code;
+        this.properties = properties == null || properties.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(new LinkedHashMap<>(properties));
+    }
+
+    public HttpStatus getStatus() {
+        return status;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public Map<String, Object> getProperties() {
+        return properties;
+    }
+
+    public static ProfileFileException badRequest(String code, String message) {
+        return new ProfileFileException(HttpStatus.BAD_REQUEST, code, message);
+    }
+
+    public static ProfileFileException userEmployeeNotLinked() {
+        return new ProfileFileException(
+                HttpStatus.BAD_REQUEST,
+                "USER_EMPLOYEE_NOT_LINKED",
+                "계정에 연결된 구성원 ID(employeeId)가 없습니다."
+        );
+    }
+
+    public static ProfileFileException employeeNotFound(String employeeId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "EMPLOYEE_NOT_FOUND",
+                "등록된 구성원이 아니고 연결된 계정도 없는 employeeId입니다: " + employeeId
+        );
+    }
+
+    public static ProfileFileException forbidden(String message) {
+        return new ProfileFileException(HttpStatus.FORBIDDEN, "AUTH_FORBIDDEN", message);
+    }
+
+    public static ProfileFileException notFound(String fileId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "PROFILE_FILE_NOT_FOUND",
+                "경력 파일을 찾을 수 없습니다: " + fileId
+        );
+    }
+
+    public static ProfileFileException duplicateFile(String existingFileId) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (existingFileId != null) {
+            props.put("existingFileId", existingFileId);
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "CLIENT_DUPLICATE_FILE",
+                "동일한 내용의 경력 파일이 이미 등록되어 있습니다.",
+                props
+        );
+    }
+
+    public static ProfileFileException payloadTooLarge(String message) {
+        return new ProfileFileException(HttpStatus.CONTENT_TOO_LARGE, "PAYLOAD_TOO_LARGE", message);
+    }
+
+    public static ProfileFileException unsupportedMediaType(String message) {
+        return new ProfileFileException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", message);
+    }
+}
