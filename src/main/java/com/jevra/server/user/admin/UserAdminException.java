@@ -18,6 +18,10 @@ public class UserAdminException extends RuntimeException {
         return new UserAdminException(HttpStatus.BAD_REQUEST, code, message);
     }
 
+    public static UserAdminException forbidden(String code, String message) {
+        return new UserAdminException(HttpStatus.FORBIDDEN, code, message);
+    }
+
     public static UserAdminException userNotFound(long userId) {
         return new UserAdminException(HttpStatus.NOT_FOUND, "USER_NOT_FOUND", "사용자를 찾을 수 없습니다: " + userId);
     }

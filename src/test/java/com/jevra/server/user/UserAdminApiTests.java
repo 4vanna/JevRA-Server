@@ -252,6 +252,43 @@ class UserAdminApiTests {
         deleteUser(hr, 999_999_999L).andExpect(status().isNotFound());
     }
 
+    @Test
+    void 팀장_계정을_삭제하면_담당_팀의_팀장_지정도_해제된다() throws Exception {
+        String hr = hr();
+        String team = newTeam();
+        User lead = user(Role.EMPLOYEE, uniqueId("TLD_"));
+
+        patchUser(hr, lead.id(), "{\"role\": \"TEAM_LEAD\", \"teamId\": \"%s\"}".formatted(team))
+                .andExpect(status().isOk());
+        assertThat(leaderOf(team)).isEqualTo(lead.employeeId());
+
+        deleteUser(hr, lead.id()).andExpect(status().isNoContent());
+
+        assertThat(leaderOf(team)).isNull();
+    }
+
+    @Test
+    void 강등되거나_삭제된_HR은_남은_Access_토큰으로_관리_API를_호출할_수_없다() throws Exception {
+        String activeHr = hr();
+        User demotedHr = user(Role.HR, uniqueId("DH_"));
+        String demotedToken = bearer(demotedHr);
+        User deletedHr = user(Role.HR, uniqueId("XH_"));
+        String deletedToken = bearer(deletedHr);
+        User target = user(Role.EMPLOYEE, uniqueId("TG_"));
+
+        patchUser(activeHr, demotedHr.id(), "{\"role\": \"EMPLOYEE\"}").andExpect(status().isOk());
+        deleteUser(activeHr, deletedHr.id()).andExpect(status().isNoContent());
+
+        for (String staleToken : List.of(demotedToken, deletedToken)) {
+            list(staleToken, "").andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("HR_REQUIRED"));
+            patchUser(staleToken, target.id(), "{\"position\": \"책임\"}").andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("HR_REQUIRED"));
+            deleteUser(staleToken, target.id()).andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("HR_REQUIRED"));
+        }
+    }
+
     // ---------- 도우미 ----------
 
     private User user(Role role, String employeeId) {

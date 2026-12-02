@@ -91,11 +91,20 @@ public class AdminUserRepository {
                 .optional();
     }
 
-    /** 삭제 여부와 상관없이 계정이 있는지. */
-    public Optional<Boolean> findActiveFlag(long userId) {
-        return jdbcClient.sql("SELECT is_active FROM users WHERE id = ?")
+    /** 요청자가 현재도 활성 HR 계정인지 확인한다 (토큰 만료 전 강등·삭제된 HR 차단). */
+    public boolean isActiveHr(long userId) {
+        return Boolean.TRUE.equals(jdbcClient.sql(
+                        "SELECT EXISTS (SELECT 1 FROM users WHERE id = ? AND is_active = TRUE AND role = 'HR')")
                 .param(userId)
                 .query(Boolean.class)
+                .single());
+    }
+
+    /** 삭제 대상 계정을 잠그고 활성 여부와 구성원 ID를 읽는다. 계정이 없으면 비어 있다. */
+    public Optional<DeleteTarget> lockForDelete(long userId) {
+        return jdbcClient.sql("SELECT is_active, employee_id FROM users WHERE id = ? FOR UPDATE")
+                .param(userId)
+                .query((rs, rowNum) -> new DeleteTarget(rs.getBoolean("is_active"), rs.getString("employee_id")))
                 .optional();
     }
 
@@ -198,5 +207,9 @@ public class AdminUserRepository {
 
     /** 수정 대상 계정의 현재 값. */
     public record Target(long userId, Role role, String employeeId, String name) {
+    }
+
+    /** 삭제 대상 계정의 활성 여부와 연결된 구성원 ID. */
+    public record DeleteTarget(boolean active, String employeeId) {
     }
 }

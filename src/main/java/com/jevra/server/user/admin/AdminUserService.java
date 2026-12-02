@@ -2,6 +2,7 @@ package com.jevra.server.user.admin;
 
 import com.jevra.server.auth.RefreshTokenRepository;
 import com.jevra.server.user.Role;
+import com.jevra.server.user.admin.AdminUserRepository.DeleteTarget;
 import com.jevra.server.user.admin.AdminUserRepository.Target;
 import com.jevra.server.user.admin.dto.AdminUserItem;
 import com.jevra.server.user.admin.dto.AdminUserListResponse;
@@ -17,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *
  * <p>역할 변경은 그 사용자의 다음 토큰 재발급 때 Access 토큰에 반영된다 (재발급 시 DB의 역할로 토큰을 만든다).
  * 삭제는 Refresh 토큰을 모두 폐기하므로 재발급이 바로 막히고, 남은 Access 토큰은 유효 시간(30분) 안에 끝난다.
+ * 단, HR 사용자 관리 API 자체는 요청자가 현재도 활성 HR인지 DB에서 확인해 강등·삭제된 HR을 즉시 차단한다.
  */
 @Service
 public class AdminUserService {
@@ -37,7 +39,8 @@ public class AdminUserService {
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
-    public AdminUserListResponse list(String q, Role role, String teamId, int page, int size) {
+    public AdminUserListResponse list(long hrUserId, String q, Role role, String teamId, int page, int size) {
+        requireActiveHr(hrUserId);
         if (page < 0) {
             throw UserAdminException.badRequest("CLIENT_VALIDATION_ERROR", "page는 0 이상이어야 합니다.");
         }
@@ -50,6 +53,7 @@ public class AdminUserService {
 
     public AdminUserItem update(long hrUserId, long userId, UpdateUserRequest request) {
         return tx.execute(status -> {
+            requireActiveHr(hrUserId);
             Target target = repository.lockActive(userId).orElseThrow(() -> UserAdminException.userNotFound(userId));
             if (request.role() != null && request.role() != target.role() && userId == hrUserId) {
                 throw UserAdminException.badRequest("CANNOT_CHANGE_OWN_ROLE", "자기 자신의 역할은 바꿀 수 없습니다.");
@@ -117,16 +121,27 @@ public class AdminUserService {
     }
 
     public void delete(long hrUserId, long userId) {
-        if (userId == hrUserId) {
-            throw UserAdminException.badRequest("CANNOT_DELETE_SELF", "자기 자신은 삭제할 수 없습니다.");
-        }
         tx.executeWithoutResult(status -> {
-            boolean active = repository.findActiveFlag(userId).orElseThrow(() -> UserAdminException.userNotFound(userId));
-            if (active) {
+            requireActiveHr(hrUserId);
+            if (userId == hrUserId) {
+                throw UserAdminException.badRequest("CANNOT_DELETE_SELF", "자기 자신은 삭제할 수 없습니다.");
+            }
+            DeleteTarget target = repository.lockForDelete(userId)
+                    .orElseThrow(() -> UserAdminException.userNotFound(userId));
+            if (target.active()) {
                 repository.softDelete(userId);
+            }
+            if (target.employeeId() != null) {
+                repository.clearLeader(target.employeeId());
             }
             refreshTokenRepository.revokeAllForUser(userId);
         });
+    }
+
+    private void requireActiveHr(long hrUserId) {
+        if (!repository.isActiveHr(hrUserId)) {
+            throw UserAdminException.forbidden("HR_REQUIRED", "활성 HR 권한이 필요합니다.");
+        }
     }
 
     private static String blankToNull(String value) {

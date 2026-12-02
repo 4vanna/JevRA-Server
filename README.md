@@ -252,10 +252,10 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 목록 항목: `{userId, email, name, role, employeeId, team: {id, name}, job: {id, name}, position, createdAt}` (수정 응답도 같은 모양)
 
 - 팀을 바꾸면 소속 이력(`organization_membership`)의 현재 행을 오늘 날짜로 끝내고 새 행을 추가합니다. 직원 명단에 없던 구성원은 계정 이름으로 만듭니다.
-- `role: "TEAM_LEAD"`와 `teamId`를 함께 보내면 그 팀의 팀장이 됩니다 (기존 팀장은 해제). 팀장이 아니게 되면 맡던 팀의 팀장 지정도 해제됩니다.
+- `role: "TEAM_LEAD"`와 `teamId`를 함께 보내면 그 팀의 팀장이 됩니다 (기존 팀장의 팀장 지정은 해제되며, 기존 팀장의 역할(`TEAM_LEAD`)은 자동 강등되지 않으므로 필요 시 별도로 변경합니다). 팀장이 아니게 되거나 팀장 계정이 삭제되면 맡던 팀의 팀장 지정도 함께 해제됩니다.
 - 대표 직무(`jobId`)는 HR이 정하는 값으로, 경력기술서에서 정규화된 직무와 별개입니다.
-- 역할 변경은 그 사용자의 다음 토큰 재발급 때 Access 토큰에 반영됩니다.
-- 오류 `code`: 400 `USER_EMPLOYEE_NOT_LINKED`(구성원 ID 없는 계정에 팀·직무·직책), `TEAM_NOT_FOUND`, `JOB_NOT_FOUND`, `CANNOT_CHANGE_OWN_ROLE`, `CANNOT_DELETE_SELF` / 404 `USER_NOT_FOUND`
+- 역할 변경은 그 사용자의 다음 토큰 재발급 때 Access 토큰에 반영됩니다. 단, HR 사용자 관리 API는 요청자가 현재도 활성 HR인지 DB에서 확인하므로 강등·삭제된 HR은 토큰 만료 전에도 즉시 403(`HR_REQUIRED`)으로 차단됩니다.
+- 오류 `code`: 400 `USER_EMPLOYEE_NOT_LINKED`(구성원 ID 없는 계정에 팀·직무·직책), `TEAM_NOT_FOUND`, `JOB_NOT_FOUND`, `CANNOT_CHANGE_OWN_ROLE`, `CANNOT_DELETE_SELF` / 403 `HR_REQUIRED` / 404 `USER_NOT_FOUND`
 
 ### 역할별 API 제한
 
