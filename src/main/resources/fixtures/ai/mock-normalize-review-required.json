@@ -1,0 +1,106 @@
+{
+  "fileId": "mock-file",
+  "memberId": "MOCK_EMP",
+  "standardVersion": "",
+  "preprocessed": {
+    "fileId": "mock-file",
+    "memberId": "MOCK_EMP",
+    "sourceRows": [
+      {
+        "rowId": "mock-file:1",
+        "line": 1,
+        "section": "project",
+        "cells": {
+          "프로젝트명": "JevRA 경력 표준화 플랫폼 구축",
+          "고객사": "SK주식회사",
+          "역할": "InfraSA",
+          "기술": "Java, Spring"
+        }
+      }
+    ],
+    "mentions": [
+      {
+        "mentionId": "mock-file:1:role:0",
+        "type": "ROLE",
+        "rowId": "mock-file:1",
+        "sourceField": "role",
+        "fragmentIndex": 0,
+        "raw": "InfraSA",
+        "clean": "InfraSA",
+        "key": "infrasa",
+        "attrs": {},
+        "context": {}
+      }
+    ]
+  },
+  "normalized": {
+    "summary": {
+      "AUTO": 2,
+      "HR": 1
+    },
+    "mentions": [
+      {
+        "mentionId": "mock-file:1:skills:0",
+        "rowId": "mock-file:1",
+        "type": "SKILL",
+        "sourceField": "skills",
+        "fragmentIndex": 0,
+        "raw": "Java",
+        "status": "AUTO",
+        "standardId": "S001",
+        "standardName": "Java",
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 1.0,
+        "by": "rule",
+        "modelVersion": null,
+        "reason": "규칙: 키 일치"
+      },
+      {
+        "mentionId": "mock-file:1:skills:1",
+        "rowId": "mock-file:1",
+        "type": "SKILL",
+        "sourceField": "skills",
+        "fragmentIndex": 1,
+        "raw": "Spring",
+        "status": "AUTO",
+        "standardId": "S070",
+        "standardName": "Spring Framework",
+        "hrReason": null,
+        "suggestions": [],
+        "confidence": 0.98,
+        "by": "jev",
+        "modelVersion": "mock-1.0.0",
+        "reason": "Mock 자동 확정"
+      },
+      {
+        "mentionId": "mock-file:1:role:0",
+        "rowId": "mock-file:1",
+        "type": "ROLE",
+        "sourceField": "role",
+        "fragmentIndex": 0,
+        "raw": "InfraSA",
+        "status": "HR",
+        "standardId": null,
+        "standardName": null,
+        "hrReason": "LOW_CONFIDENCE",
+        "suggestions": [
+          {
+            "standardId": "R05",
+            "name": "SA",
+            "probability": 0.72
+          },
+          {
+            "standardId": "R17",
+            "name": "인프라 엔지니어",
+            "probability": 0.18
+          }
+        ],
+        "confidence": 0.72,
+        "by": "jev",
+        "modelVersion": "mock-1.0.0",
+        "reason": "Mock HR 검토 필요 (자동 기준값 미만)"
+      }
+    ]
+  }
+}
