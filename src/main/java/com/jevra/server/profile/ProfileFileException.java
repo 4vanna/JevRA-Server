@@ -160,4 +160,23 @@ public class ProfileFileException extends RuntimeException {
                 props
         );
     }
+
+    public static ProfileFileException submissionInvalidState(
+            String submissionId,
+            ProfileSubmissionStatus currentStatus
+    ) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (submissionId != null) {
+            props.put("submissionId", submissionId);
+        }
+        if (currentStatus != null) {
+            props.put("currentStatus", currentStatus.name());
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "SUBMISSION_INVALID_STATE",
+                "검토 대기(SUBMITTED) 상태의 경력 제출 건만 처리할 수 있습니다. 현재 상태: " + currentStatus,
+                props
+        );
+    }
 }
