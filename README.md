@@ -193,7 +193,8 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `similar_experience` | `target.similarToProjectId`가 있으면 그 프로젝트와 기술이 겹치는 직원(다른 조건도 함께 적용), 없으면 조건에 맞는 직원 |
 | `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
 | `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
-| `available_staff`, `short_term_support`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+| `short_term_support` | 로그인한 팀장이 지금 맡은 팀의 현재 팀원(본인 제외) 중 조건에 맞고 투입 가능한 직원. 시점이 없으면 이번 달 기준. 팀장이 아니거나 현재 팀원이 없으면 `status: NO_TEAM`, 안내 `message`, 빈 결과 |
+| `available_staff`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
 - 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
 - 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
@@ -210,7 +211,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
 | 응답 `type` | 내용 | 앱이 할 일 |
 |---|---|---|
-| `answer` | `status`(`OK`, `PLANNED`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
+| `answer` | `status`(`OK`, `PLANNED`, `NO_TEAM`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
 | `clarify` | `about`, `question`, `options`, `resolved`, `pending` | 고른 보기를 `option`, 그 `label`을 `question`, 받은 `pending`을 그대로 보냄 |
 | `notice` | `reason`, `message` | 안내 표시 |
 

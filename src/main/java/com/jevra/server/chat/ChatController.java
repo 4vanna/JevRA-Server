@@ -2,10 +2,13 @@ package com.jevra.server.chat;
 
 import com.jevra.server.chat.dto.ChatRequest;
 import com.jevra.server.chat.dto.ChatResponse;
+import com.jevra.server.service.Viewer;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -23,8 +26,8 @@ public class ChatController {
     }
 
     @PostMapping
-    public ChatResponse chat(@Valid @RequestBody ChatRequest request) {
-        return service.chat(request);
+    public ChatResponse chat(@Valid @RequestBody ChatRequest request, @AuthenticationPrincipal Jwt jwt) {
+        return service.chat(request, Viewer.from(jwt));
     }
 
     @ExceptionHandler

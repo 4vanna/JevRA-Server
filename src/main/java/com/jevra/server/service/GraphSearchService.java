@@ -27,28 +27,56 @@ public class GraphSearchService {
     private static final int ALL = Integer.MAX_VALUE;
 
     private final GraphSearchRepository repository;
+    private final TeamMemberRepository teamMembers;
 
-    public GraphSearchService(GraphSearchRepository repository) {
+    public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers) {
         this.repository = repository;
+        this.teamMembers = teamMembers;
     }
 
-    public GraphSearchResponse search(GraphSearchRequest request) {
+    /** @param viewer 로그인 사용자. 단기 지원은 이 사용자가 맡은 팀원 안에서만 찾는다. */
+    public GraphSearchResponse search(GraphSearchRequest request, Viewer viewer) {
         Filters filters = request.filters() == null ? Filters.EMPTY : request.filters();
         Target target = request.target() == null ? Target.EMPTY : request.target();
         rejectInverted(filters.period(), "filters.period");
         rejectInverted(filters.availability(), "filters.availability");
-        List<Map<String, Object>> results = switch (request.intent()) {
-            case "employee_search" -> withEvidence(searchEmployees(filters, target, request.resultLimit()));
-            case "similar_experience" -> withEvidence(searchSimilar(filters, target, request.resultLimit()));
-            case "project_review" -> repository.execute(
-                    Query.PROJECT_REVIEW, conditions(filters, target, request.resultLimit()));
-            case "employee_detail" -> repository.execute(
-                    Query.EMPLOYEE_DETAIL, Map.of("employeeId", requiredEmployeeId(target)));
+        return switch (request.intent()) {
+            case "employee_search" -> found(withEvidence(searchEmployees(filters, target, request.resultLimit())));
+            case "similar_experience" -> found(withEvidence(searchSimilar(filters, target, request.resultLimit())));
+            case "project_review" -> found(repository.execute(
+                    Query.PROJECT_REVIEW, conditions(filters, target, request.resultLimit())));
+            case "employee_detail" -> found(repository.execute(
+                    Query.EMPLOYEE_DETAIL, Map.of("employeeId", requiredEmployeeId(target))));
+            case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
             // 투입 일정, 조직, 직급 데이터가 생기면 연결한다.
-            case "available_staff", "short_term_support", "growth_check", "skill_distribution" -> null;
+            case "available_staff", "growth_check", "skill_distribution" -> GraphSearchResponse.planned();
             default -> throw badRequest("Unsupported intent");
         };
-        return results == null ? GraphSearchResponse.planned() : GraphSearchResponse.of(results, graph(results));
+    }
+
+    private GraphSearchResponse found(List<Map<String, Object>> results) {
+        return GraphSearchResponse.of(results, graph(results));
+    }
+
+    /**
+     * 팀장이 지금 맡은 팀의 현재 팀원 안에서 투입 가능한 사람을 찾는다 (팀 결정 11·12).
+     * 다른 팀 직원은 조건이 맞아도 결과와 그래프에 나오지 않는다.
+     */
+    private GraphSearchResponse shortTermSupport(Viewer viewer, Filters filters, Target target, int limit) {
+        if (viewer == null || !viewer.isTeamLead()) {
+            return GraphSearchResponse.noTeam(GraphSearchResponse.NOT_TEAM_LEAD);
+        }
+        List<String> members = teamMembers.currentMembers(viewer.employeeId());
+        if (members.isEmpty()) {
+            return GraphSearchResponse.noTeam(GraphSearchResponse.NO_TEAM_MEMBERS);
+        }
+        var parameters = conditions(filters, target, limit);
+        parameters.put("employeeIds", members);
+        // 시점을 말하지 않았으면 이번 달에 보낼 수 있는 사람이다.
+        if (parameters.get("availableBy") == null) {
+            parameters.put("availableBy", YearMonth.now(SEOUL).toString());
+        }
+        return found(withEvidence(repository.execute(Query.EMPLOYEE_SEARCH, parameters)));
     }
 
     private List<Map<String, Object>> searchEmployees(Filters filters, Target target, int limit) {
@@ -88,6 +116,8 @@ public class GraphSearchService {
         parameters.put("availableBy", availableBy(filters.availability()));
         parameters.put("endedBefore", filters.projectStatus() == null ? null : LocalDate.now(SEOUL).toString());
         parameters.put("employeeName", isBlank(target.employeeName()) ? null : target.employeeName().strip());
+        // 조회 범위. null이면 전체 직원이다.
+        parameters.put("employeeIds", null);
         parameters.put("limit", limit);
         return parameters;
     }

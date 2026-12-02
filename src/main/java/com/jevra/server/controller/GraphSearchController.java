@@ -3,7 +3,10 @@ package com.jevra.server.controller;
 import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.dto.GraphSearchResponse;
 import com.jevra.server.service.GraphSearchService;
+import com.jevra.server.service.Viewer;
 import jakarta.validation.Valid;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -19,8 +22,9 @@ public class GraphSearchController {
     }
 
     @PostMapping("/search")
-    public GraphSearchResponse search(@Valid @RequestBody GraphSearchRequest request) {
-        return service.search(request);
+    public GraphSearchResponse search(@Valid @RequestBody GraphSearchRequest request,
+                                      @AuthenticationPrincipal Jwt jwt) {
+        return service.search(request, Viewer.from(jwt));
     }
 }
 
