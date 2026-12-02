@@ -49,6 +49,13 @@ tasks.register('loadGraph', JavaExec) {
 	mainClass = 'com.jevra.server.graph.load.GraphLoadApplication'
 }
 
+// 직원 명단(구성원 ID)을 PostgreSQL employee에 적재한다. 이미 있는 직원은 건드리지 않는다 (#94).
+tasks.register('loadEmployees', JavaExec) {
+	group = 'data'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'com.jevra.server.employee.load.EmployeeRosterLoadApplication'
+}
+
 // 정답지를 Neo4j에 시험 적재하고 비교한다. 빈 DB에서 실행한다.
 tasks.register('loadGraphGold', JavaExec) {
 	group = 'graph'
