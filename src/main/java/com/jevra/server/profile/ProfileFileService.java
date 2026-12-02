@@ -57,17 +57,20 @@ public class ProfileFileService {
     private final ProfileFileStorage storage;
     private final ProfileAccessScope accessScope;
     private final TransactionTemplate transactionTemplate;
+    private final ProfileNormalizationService normalizationService;
 
     public ProfileFileService(
             ProfileFileRepository repository,
             ProfileFileStorage storage,
             ProfileAccessScope accessScope,
-            TransactionTemplate transactionTemplate
+            TransactionTemplate transactionTemplate,
+            ProfileNormalizationService normalizationService
     ) {
         this.repository = repository;
         this.storage = storage;
         this.accessScope = accessScope;
         this.transactionTemplate = transactionTemplate;
+        this.normalizationService = normalizationService;
     }
 
     /**
@@ -102,7 +105,10 @@ public class ProfileFileService {
 
     /**
      * 경력 Markdown 원본 바이트를 검증·저장하고 {@code profile_file}과 {@code processing_job}을
-     * 단일 트랜잭션으로 생성한다. DB 커밋 실패 시 저장한 원본 객체를 보상 삭제한다.
+     * 단일 트랜잭션으로 생성한 뒤, 커밋이 완료되면 비동기 AI 정규화를 시작한다.
+     * DB 커밋 실패 시 저장한 원본 객체를 보상 삭제한다.
+     *
+     * <p>컨트롤러 업로드(API-017)뿐 아니라 팀장 HR 전송(#81) 등 내부 서비스에서도 공통으로 호출한다.
      */
     public ProfileFileUploadResponse registerMarkdownFile(
             String employeeId,
@@ -130,8 +136,9 @@ public class ProfileFileService {
         String jobId = newId("job");
         String storagePath = storage.save(employeeId, fileId, content);
 
+        ProfileFileUploadResponse response;
         try {
-            return transactionTemplate.execute(status -> {
+            response = transactionTemplate.execute(status -> {
                 if (!repository.ensureEmployeeExists(employeeId)) {
                     throw ProfileFileException.employeeNotFound(employeeId);
                 }
@@ -186,6 +193,10 @@ public class ProfileFileService {
             deleteQuietly(storagePath);
             throw e;
         }
+
+        // DB 커밋 완료 후 별도 스레드 풀에서 AI 정규화 비동기 시작
+        normalizationService.enqueueAfterCommit(response.fileId(), response.latestJobId());
+        return response;
     }
 
     @Transactional(readOnly = true)

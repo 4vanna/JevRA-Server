@@ -155,6 +155,269 @@ public class ProfileFileRepository {
                 .update();
     }
 
+    /** 비동기 정규화 실행에 필요한 파일·작업 컨텍스트. */
+    public record JobExecutionContext(
+            String fileId,
+            String jobId,
+            String employeeId,
+            String storagePath,
+            int version
+    ) {
+    }
+
+    /**
+     * {@code QUEUED} 상태의 {@code profile_file}과 {@code processing_job}을
+     * {@code PROCESSING}/{@code RUNNING}으로 전이하고 실행 컨텍스트를 반환한다.
+     *
+     * <p>둘 중 하나라도 {@code QUEUED}가 아니면 전이하지 않고 빈 값을 반환한다.
+     */
+    public Optional<JobExecutionContext> claimQueuedJob(String fileId, String jobId) {
+        Optional<JobExecutionContext> fileContext = jdbcClient.sql("""
+                UPDATE profile_file
+                SET status = 'PROCESSING'
+                WHERE id = ?
+                  AND status = 'QUEUED'
+                RETURNING id, employee_id, storage_path, version
+                """)
+                .param(fileId)
+                .query((rs, rowNum) -> new JobExecutionContext(
+                        rs.getString("id"),
+                        jobId,
+                        rs.getString("employee_id"),
+                        rs.getString("storage_path"),
+                        rs.getInt("version")
+                ))
+                .optional();
+        if (fileContext.isEmpty()) {
+            return Optional.empty();
+        }
+
+        int jobUpdated = jdbcClient.sql("""
+                UPDATE processing_job
+                SET status = 'RUNNING',
+                    started_at = NOW()
+                WHERE id = ?
+                  AND file_id = ?
+                  AND status = 'QUEUED'
+                """)
+                .params(jobId, fileId)
+                .update();
+        if (jobUpdated == 0) {
+            return Optional.empty();
+        }
+        return fileContext;
+    }
+
+    /** 일시적 오류로 같은 잡 안에서 자동 재시도를 수행할 때 {@code auto_retry_count}를 1 증가시킨다. */
+    public int incrementAutoRetryCount(String jobId) {
+        return jdbcClient.sql("""
+                UPDATE processing_job
+                SET auto_retry_count = auto_retry_count + 1
+                WHERE id = ?
+                  AND status = 'RUNNING'
+                """)
+                .param(jobId)
+                .update();
+    }
+
+    /**
+     * {@code RUNNING} 잡을 {@code SUCCEEDED}로, {@code PROCESSING} 파일을 최종 상태
+     * ({@code REVIEW_REQUIRED} 또는 {@code COMPLETED})로 원자적으로 전이한다.
+     *
+     * <p>{@code COMPLETED}이고 더 최신 활성 버전이 없으면 이전 활성 파일을 비활성화하고 이 파일을 활성화한다.
+     *
+     * @return 잡과 파일 모두 정상 전이되었으면 {@code true}, 이미 다른 상태로 변경되었으면 {@code false}
+     */
+    public boolean markJobSucceeded(
+            String fileId,
+            String jobId,
+            String employeeId,
+            int version,
+            ProfileFileStatus nextStatus,
+            String catalogVersion,
+            String modelVersion,
+            String resultPayloadSha256
+    ) {
+        int jobUpdated = jdbcClient.sql("""
+                UPDATE processing_job
+                SET status = 'SUCCEEDED',
+                    catalog_version = ?,
+                    model_version = ?,
+                    result_payload_sha256 = ?,
+                    finished_at = NOW()
+                WHERE id = ?
+                  AND file_id = ?
+                  AND status = 'RUNNING'
+                """)
+                .params(catalogVersion, modelVersion, resultPayloadSha256, jobId, fileId)
+                .update();
+        if (jobUpdated == 0) {
+            return false;
+        }
+
+        int fileUpdated;
+        if (nextStatus == ProfileFileStatus.COMPLETED) {
+            lockEmployee(employeeId);
+            boolean newerActiveExists = Boolean.TRUE.equals(jdbcClient.sql("""
+                    SELECT EXISTS (
+                        SELECT 1
+                        FROM profile_file
+                        WHERE employee_id = ?
+                          AND is_active = TRUE
+                          AND version > ?
+                    )
+                    """)
+                    .params(employeeId, version)
+                    .query(Boolean.class)
+                    .single());
+            if (!newerActiveExists) {
+                jdbcClient.sql("""
+                        UPDATE profile_file
+                        SET is_active = FALSE
+                        WHERE employee_id = ?
+                          AND is_active = TRUE
+                          AND id <> ?
+                        """)
+                        .params(employeeId, fileId)
+                        .update();
+                fileUpdated = jdbcClient.sql("""
+                        UPDATE profile_file
+                        SET status = 'COMPLETED',
+                            is_active = TRUE
+                        WHERE id = ?
+                          AND status = 'PROCESSING'
+                        """)
+                        .param(fileId)
+                        .update();
+            } else {
+                fileUpdated = jdbcClient.sql("""
+                        UPDATE profile_file
+                        SET status = 'COMPLETED'
+                        WHERE id = ?
+                          AND status = 'PROCESSING'
+                        """)
+                        .param(fileId)
+                        .update();
+            }
+        } else {
+            fileUpdated = jdbcClient.sql("""
+                    UPDATE profile_file
+                    SET status = ?
+                    WHERE id = ?
+                      AND status = 'PROCESSING'
+                    """)
+                    .params(nextStatus.name(), fileId)
+                    .update();
+        }
+        return fileUpdated > 0;
+    }
+
+    /** {@code QUEUED}/{@code RUNNING} 잡과 연결된 파일을 {@code FAILED}로 전이하고 실패 정보를 기록한다. */
+    public boolean markJobFailed(
+            String fileId,
+            String jobId,
+            String failureStage,
+            String failureCode,
+            String failureMessage,
+            boolean failureRetryable
+    ) {
+        int jobUpdated = jdbcClient.sql("""
+                UPDATE processing_job
+                SET status = 'FAILED',
+                    failure_stage = ?,
+                    failure_code = ?,
+                    failure_message = ?,
+                    failure_retryable = ?,
+                    finished_at = NOW()
+                WHERE id = ?
+                  AND file_id = ?
+                  AND status IN ('QUEUED', 'RUNNING')
+                """)
+                .params(failureStage, failureCode, failureMessage, failureRetryable, jobId, fileId)
+                .update();
+        if (jobUpdated == 0) {
+            return false;
+        }
+
+        jdbcClient.sql("""
+                UPDATE profile_file
+                SET status = 'FAILED'
+                WHERE id = ?
+                  AND status IN ('QUEUED', 'PROCESSING')
+                """)
+                .param(fileId)
+                .update();
+        return true;
+    }
+
+    /** 재등록 대상 대기 작업 식별자. */
+    public record QueuedJobRef(String fileId, String jobId) {
+    }
+
+    /**
+     * 마감 시각({@code deadline_at})이 지난 {@code QUEUED}/{@code RUNNING} 작업과 연결된 파일을
+     * {@code FAILED}(재시도 가능)로 정리한다.
+     *
+     * @return 정리된 작업 수
+     */
+    public int failExpiredJobs(String failureCode, String failureMessage) {
+        List<String> affectedFileIds = jdbcClient.sql("""
+                UPDATE processing_job
+                SET status = 'FAILED',
+                    failure_stage = NULL,
+                    failure_code = ?,
+                    failure_message = ?,
+                    failure_retryable = TRUE,
+                    finished_at = NOW()
+                WHERE status IN ('QUEUED', 'RUNNING')
+                  AND deadline_at <= NOW()
+                RETURNING file_id
+                """)
+                .params(failureCode, failureMessage)
+                .query(String.class)
+                .list();
+        if (affectedFileIds.isEmpty()) {
+            return 0;
+        }
+
+        List<String> distinctFileIds = affectedFileIds.stream().distinct().toList();
+        String placeholders = distinctFileIds.stream().map(id -> "?").collect(Collectors.joining(", "));
+        jdbcClient.sql("""
+                UPDATE profile_file pf
+                SET status = 'FAILED'
+                WHERE pf.id IN (""" + placeholders + """
+                )
+                  AND pf.status IN ('QUEUED', 'PROCESSING')
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM processing_job pj
+                      WHERE pj.file_id = pf.id
+                        AND pj.status IN ('QUEUED', 'RUNNING')
+                  )
+                """)
+                .params(distinctFileIds)
+                .update();
+        return affectedFileIds.size();
+    }
+
+    /**
+     * 마감 시각({@code deadline_at})이 남아 있는 {@code QUEUED} 작업 목록을 오래된 순으로 조회한다.
+     * 서버 재시작·배포 직후 메모리 대기열에서 유실된 대기 작업을 재등록하는 데 사용한다.
+     */
+    public List<QueuedJobRef> findUnexpiredQueuedJobs() {
+        return jdbcClient.sql("""
+                SELECT pj.file_id, pj.id AS job_id
+                FROM processing_job pj
+                JOIN profile_file pf ON pf.id = pj.file_id
+                WHERE pj.status = 'QUEUED'
+                  AND pj.deadline_at > NOW()
+                  AND pf.status = 'QUEUED'
+                ORDER BY pf.uploaded_at ASC, pj.id ASC
+                """)
+                .query((rs, rowNum) -> new QueuedJobRef(rs.getString("file_id"), rs.getString("job_id")))
+                .list();
+    }
+
     public List<ProfileFileListItem> findFiles(
             ProfileAccessScope.Scope scope,
             String employeeIdFilter,
