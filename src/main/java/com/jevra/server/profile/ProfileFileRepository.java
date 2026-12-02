@@ -24,24 +24,45 @@ public class ProfileFileRepository {
     }
 
     /**
-     * 대상 {@code employee} 행이 아직 없으면 생성한다 (회원가입만 된 초기 구성원 업로드 지원).
-     * {@code users}에 연결된 이름이 있으면 우선 사용하고 없으면 {@code employeeId}를 표시명으로 쓴다.
+     * 업로드 대상으로 알려진 구성원인지: {@code employee}에 있거나, 그 ID로 연결된 계정({@code users.employee_id})이 있다.
+     * 둘 다 아니면 오타일 가능성이 높으므로 업로드를 막는다.
      */
-    public void ensureEmployeeExists(String employeeId) {
-        String displayName = jdbcClient.sql("SELECT name FROM users WHERE employee_id = ? LIMIT 1")
-                .param(employeeId)
-                .query(String.class)
-                .optional()
-                .filter(name -> !name.isBlank())
-                .orElse(employeeId);
+    public boolean isKnownEmployee(String employeeId) {
+        Boolean known = jdbcClient.sql("""
+                SELECT EXISTS (SELECT 1 FROM employee WHERE id = ?)
+                    OR EXISTS (SELECT 1 FROM users WHERE employee_id = ?)
+                """)
+                .params(employeeId, employeeId)
+                .query(Boolean.class)
+                .single();
+        return Boolean.TRUE.equals(known);
+    }
 
-        jdbcClient.sql("""
+    /**
+     * 대상 {@code employee} 행이 아직 없으면, 그 ID로 연결된 계정이 있을 때만 생성한다
+     * (직원 명단 적재 전, 회원가입만 된 구성원 업로드 지원). 표시명은 계정 이름을 쓴다.
+     *
+     * @return 직원 행이 있거나 새로 만들었으면 {@code true}, 명단에도 계정에도 없으면 {@code false}
+     */
+    public boolean ensureEmployeeExists(String employeeId) {
+        int created = jdbcClient.sql("""
                 INSERT INTO employee (id, display_name)
-                VALUES (?, ?)
+                SELECT u.employee_id, COALESCE(NULLIF(btrim(u.name), ''), u.employee_id)
+                FROM users u
+                WHERE u.employee_id = ?
+                ORDER BY u.id
+                LIMIT 1
                 ON CONFLICT (id) DO NOTHING
                 """)
-                .params(employeeId, displayName)
+                .param(employeeId)
                 .update();
+        if (created > 0) {
+            return true;
+        }
+        return Boolean.TRUE.equals(jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ?)")
+                .param(employeeId)
+                .query(Boolean.class)
+                .single());
     }
 
     /** 동일 구성원의 버전 증가(max+1)와 중복 업로드 경합을 직렬화하기 위해 직원 행을 잠근다. */

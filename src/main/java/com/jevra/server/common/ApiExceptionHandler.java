@@ -44,16 +44,33 @@ public class ApiExceptionHandler {
         );
     }
 
-    @ExceptionHandler({
-            MissingServletRequestPartException.class,
-            MissingServletRequestParameterException.class,
-            MultipartException.class
-    })
-    public ProblemDetail handleMultipartBadRequest(Exception e) {
+    @ExceptionHandler(MissingServletRequestPartException.class)
+    public ProblemDetail handleMissingPart(MissingServletRequestPartException e) {
         return problem(
                 HttpStatus.BAD_REQUEST,
                 "CLIENT_VALIDATION_ERROR",
-                "업로드 요청 형식이 올바르지 않거나 필수 파일(file)이 누락되었습니다.",
+                "필수 업로드 항목이 누락되었습니다: " + e.getRequestPartName(),
+                Map.of()
+        );
+    }
+
+    /** 업로드와 무관한 API에도 걸리므로 누락된 파라미터 이름을 그대로 알려 준다. */
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ProblemDetail handleMissingParameter(MissingServletRequestParameterException e) {
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "CLIENT_VALIDATION_ERROR",
+                "필수 요청 파라미터가 누락되었습니다: " + e.getParameterName(),
+                Map.of()
+        );
+    }
+
+    @ExceptionHandler(MultipartException.class)
+    public ProblemDetail handleMultipartBadRequest(MultipartException e) {
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "CLIENT_VALIDATION_ERROR",
+                "업로드 요청 형식이 올바르지 않습니다. multipart/form-data로 file을 보내 주세요.",
                 Map.of()
         );
     }

@@ -189,6 +189,34 @@ class ProfileFileApiTests {
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_UTF8_ENCODING"));
+
+        // 7) 명단에도 계정에도 없는 employeeId(오타 등) -> 404 EMPLOYEE_NOT_FOUND, 직원·파일 행을 만들지 않음
+        String unknownEmpId = uniqueEmpId("TYPO_");
+        mockMvc.perform(multipart("/api/v1/profile-files")
+                        .file(new MockMultipartFile("file", "career.md", "text/markdown", validMd))
+                        .param("employeeId", unknownEmpId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("EMPLOYEE_NOT_FOUND"));
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM employee WHERE id = ?", Integer.class, unknownEmpId)).isZero();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM profile_file WHERE employee_id = ?", Integer.class, unknownEmpId)).isZero();
+
+        // 8) file 파트 누락 -> 400, 누락된 항목 이름을 알려 줌
+        mockMvc.perform(multipart("/api/v1/profile-files")
+                        .param("employeeId", empId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLIENT_VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail").value("필수 업로드 항목이 누락되었습니다: file"));
+
+        // 9) 업로드와 무관한 API의 필수 파라미터 누락 -> 그 파라미터 이름을 알려 줌 (file 누락이라고 하지 않음)
+        mockMvc.perform(get("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("CLIENT_VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.detail").value("필수 요청 파라미터가 누락되었습니다: type"));
     }
 
     @Test
@@ -203,6 +231,11 @@ class ProfileFileApiTests {
 
         String leadToken = bearerFor(Role.TEAM_LEAD, leadEmpId);
         String memberToken = bearerFor(Role.EMPLOYEE, memberEmpId);
+
+        // 계정이 없는 두 사람은 직원 명단에 먼저 있어야 업로드할 수 있다
+        for (String id : List.of(formerMemberEmpId, otherEmpId)) {
+            jdbcTemplate.update("INSERT INTO employee (id, display_name) VALUES (?, ?)", id, id);
+        }
 
         // HR이 4명의 경력 파일 업로드
         String leadFileId = uploadFor(hrToken, leadEmpId, "# 팀장 경력 " + leadEmpId);

@@ -121,13 +121,20 @@ public class ProfileFileService {
             throw ProfileFileException.duplicateFile(existingBeforeSave.get());
         }
 
+        // 명단에도 계정에도 없는 ID(오타 등)는 원본 저장 전에 막는다
+        if (!repository.isKnownEmployee(employeeId)) {
+            throw ProfileFileException.employeeNotFound(employeeId);
+        }
+
         String fileId = newId("file");
         String jobId = newId("job");
         String storagePath = storage.save(employeeId, fileId, content);
 
         try {
             return transactionTemplate.execute(status -> {
-                repository.ensureEmployeeExists(employeeId);
+                if (!repository.ensureEmployeeExists(employeeId)) {
+                    throw ProfileFileException.employeeNotFound(employeeId);
+                }
                 repository.lockEmployee(employeeId);
 
                 Optional<String> existingInTx = repository.findNonFailedDuplicateFileId(employeeId, sha256);

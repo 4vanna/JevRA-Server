@@ -54,6 +54,14 @@ public class ProfileFileException extends RuntimeException {
         );
     }
 
+    public static ProfileFileException employeeNotFound(String employeeId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "EMPLOYEE_NOT_FOUND",
+                "등록된 구성원이 아니고 연결된 계정도 없는 employeeId입니다: " + employeeId
+        );
+    }
+
     public static ProfileFileException forbidden(String message) {
         return new ProfileFileException(HttpStatus.FORBIDDEN, "AUTH_FORBIDDEN", message);
     }
