@@ -57,6 +57,27 @@ public class EntityAliasRepository {
         return Boolean.TRUE.equals(exists);
     }
 
+    /**
+     * API-013(#63·#64 연계): {@code decision_id}가 동일 {@code (entity_type, standard_id)}의
+     * {@code HR_CONFIRMED} 판정으로 {@code decision_log}에 실존하는지 검증한다.
+     */
+    public boolean existsConfirmedDecision(String decisionId, StandardEntityType type, String standardId) {
+        Boolean exists = jdbcClient.sql("""
+                SELECT EXISTS (
+                    SELECT 1
+                    FROM decision_log
+                    WHERE id = ?
+                      AND status = 'HR_CONFIRMED'
+                      AND entity_type = ?
+                      AND standard_id = ?
+                )
+                """)
+                .params(decisionId, type.name(), standardId)
+                .query(Boolean.class)
+                .single();
+        return Boolean.TRUE.equals(exists);
+    }
+
     public AliasItem insert(
             String id,
             StandardEntityType type,

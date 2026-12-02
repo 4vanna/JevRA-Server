@@ -2,10 +2,13 @@ package com.jevra.server.ai;
 
 import com.jevra.server.ai.dto.AiNormalizeRequest;
 import com.jevra.server.ai.dto.AiNormalizeResponse;
+import com.jevra.server.ai.dto.AiNormalizedMention;
+import com.jevra.server.ai.dto.AiNormalizedPayload;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import org.springframework.core.io.ClassPathResource;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -24,6 +27,7 @@ public class MockAiNormalizeClient implements AiNormalizeClient {
 
     public static final String COMPLETED_MARKER = "[MOCK_COMPLETED]";
 
+    private static final String MOCK_FILE_PREFIX = "mock-file:";
     private static final String REVIEW_REQUIRED_FIXTURE = "fixtures/ai/mock-normalize-review-required.json";
     private static final String COMPLETED_FIXTURE = "fixtures/ai/mock-normalize-completed.json";
 
@@ -55,12 +59,13 @@ public class MockAiNormalizeClient implements AiNormalizeClient {
         String template = selectTemplate(request.markdown());
         AiNormalizeResponse raw = objectMapper.readValue(template, AiNormalizeResponse.class);
         JsonNode patchedPreprocessed = patchPreprocessed(raw.preprocessed(), request.fileId(), request.memberId());
+        AiNormalizedPayload patchedNormalized = patchNormalized(raw.normalized(), request.fileId());
         AiNormalizeResponse patched = new AiNormalizeResponse(
                 request.fileId(),
                 request.memberId(),
                 raw.standardVersion(),
                 patchedPreprocessed,
-                raw.normalized()
+                patchedNormalized
         );
         byte[] serialized = objectMapper.writeValueAsString(patched).getBytes(StandardCharsets.UTF_8);
         return new AiNormalizeResult(patched, HttpAiNormalizeClient.sha256Hex(serialized));
@@ -87,8 +92,59 @@ public class MockAiNormalizeClient implements AiNormalizeClient {
         if (copy instanceof ObjectNode obj) {
             obj.put("fileId", fileId);
             obj.put("memberId", memberId);
+            patchIdFields(obj.get("sourceRows"), fileId, "rowId");
+            patchIdFields(obj.get("mentions"), fileId, "rowId", "mentionId");
         }
         return copy;
+    }
+
+    private static void patchIdFields(JsonNode arrayNode, String fileId, String... fieldNames) {
+        if (arrayNode == null || !arrayNode.isArray()) {
+            return;
+        }
+        for (JsonNode element : arrayNode) {
+            if (element instanceof ObjectNode obj) {
+                for (String field : fieldNames) {
+                    JsonNode value = obj.get(field);
+                    if (value != null && value.isString()) {
+                        obj.put(field, replaceMockPrefix(value.asString(), fileId));
+                    }
+                }
+            }
+        }
+    }
+
+    private static AiNormalizedPayload patchNormalized(AiNormalizedPayload normalized, String fileId) {
+        if (normalized == null || normalized.mentions() == null) {
+            return normalized;
+        }
+        List<AiNormalizedMention> patchedMentions = normalized.mentions().stream()
+                .map(m -> new AiNormalizedMention(
+                        replaceMockPrefix(m.mentionId(), fileId),
+                        replaceMockPrefix(m.rowId(), fileId),
+                        m.type(),
+                        m.sourceField(),
+                        m.fragmentIndex(),
+                        m.raw(),
+                        m.status(),
+                        m.standardId(),
+                        m.standardName(),
+                        m.hrReason(),
+                        m.suggestions(),
+                        m.confidence(),
+                        m.by(),
+                        m.modelVersion(),
+                        m.reason()
+                ))
+                .toList();
+        return new AiNormalizedPayload(normalized.summary(), patchedMentions);
+    }
+
+    private static String replaceMockPrefix(String rawId, String fileId) {
+        if (rawId != null && rawId.startsWith(MOCK_FILE_PREFIX)) {
+            return fileId + ":" + rawId.substring(MOCK_FILE_PREFIX.length());
+        }
+        return rawId;
     }
 
     private static String loadFixture(String classpathLocation) {

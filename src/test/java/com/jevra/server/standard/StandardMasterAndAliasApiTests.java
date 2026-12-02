@@ -312,11 +312,39 @@ class StandardMasterAndAliasApiTests {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_ALIAS_TEXT"));
 
+        // HR 확정 판정 시드 (V6 decision_log FK + API-013 422 검증 연계)
+        String confirmedRoleDecisionId = seedDecision("DEC-" + suffix, "ROLE", "R05", "HR_CONFIRMED");
+        String confirmedRoleDecisionId2 = seedDecision("DEC-" + suffix + "-2", "ROLE", "R05", "HR_CONFIRMED");
+        String reviewOnlyDecisionId = seedDecision("DEC-REV-" + suffix, "ROLE", "R05", "REVIEW_REQUIRED");
+        String otherEntityDecisionId = seedDecision("DEC-OTH-" + suffix, "SKILL", "S001", "HR_CONFIRMED");
+
+        // decisionId가 없거나(미존재), HR_CONFIRMED가 아니거나, 다른 표준 엔티티 판정이면 422 CLIENT_INVALID_REFERENCE
+        mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(aliasBodyWithDecision(aliasText, "DEC-MISSING-" + suffix)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("CLIENT_INVALID_REFERENCE"));
+
+        mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(aliasBodyWithDecision(aliasText, reviewOnlyDecisionId)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("CLIENT_INVALID_REFERENCE"));
+
+        mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(aliasBodyWithDecision(aliasText, otherEntityDecisionId)))
+                .andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.code").value("CLIENT_INVALID_REFERENCE"));
+
         // HR 별칭 추가 -> HR_CONFIRMED, 응답은 명세대로 aliasId
         MvcResult created = mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(aliasBody(aliasText, suffix)))
+                        .content(aliasBodyWithDecision(aliasText, confirmedRoleDecisionId)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.aliasId").isNotEmpty())
                 .andExpect(jsonPath("$.aliasText").value(aliasText))
@@ -332,7 +360,7 @@ class StandardMasterAndAliasApiTests {
         mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(aliasBody(" 인프라 sa " + suffix.toUpperCase(), suffix)))
+                        .content(aliasBodyWithDecision(" 인프라 sa " + suffix.toUpperCase(), confirmedRoleDecisionId)))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ALIAS_ALREADY_EXISTS"));
 
@@ -395,7 +423,7 @@ class StandardMasterAndAliasApiTests {
         mockMvc.perform(post("/api/v1/standard-entities/ROLE/R05/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(aliasBody(aliasText, suffix + "-2")))
+                        .content(aliasBodyWithDecision(aliasText, confirmedRoleDecisionId2)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.source").value("HR_CONFIRMED"))
                 .andExpect(jsonPath("$.isActive").value(true));
@@ -405,12 +433,13 @@ class StandardMasterAndAliasApiTests {
     void API_013_비교용_키는_AI_make_key와_같아서_C플플과_C샵이_충돌하지_않는다() throws Exception {
         String hrToken = bearerFor(Role.HR);
         String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String skillDecisionId = seedDecision("DEC-SK-" + suffix, "SKILL", "S001", "HR_CONFIRMED");
 
         for (String text : List.of("C++" + suffix, "C#" + suffix)) {
             mockMvc.perform(post("/api/v1/standard-entities/SKILL/S001/aliases")
                             .header(HttpHeaders.AUTHORIZATION, hrToken)
                             .contentType(MediaType.APPLICATION_JSON)
-                            .content(aliasBody(text, suffix)))
+                            .content(aliasBodyWithDecision(text, skillDecisionId)))
                     .andExpect(status().isCreated());
         }
 
@@ -427,12 +456,14 @@ class StandardMasterAndAliasApiTests {
     void API_049_내부_내보내기가_정적_토큰을_검증하고_AI_from_erd_계약과_일치하는_응답을_반환한다() throws Exception {
         String hrToken = bearerFor(Role.HR);
         String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String certDecisionId = seedDecision("DEC-CERT-" + suffix, "CERTIFICATION", "CE001", "HR_CONFIRMED");
+        String clientDecisionId = seedDecision("DEC-AI-" + suffix, "CLIENT", "C01", "HR_CONFIRMED");
 
         // 자격증 별칭(CERTIFICATION -> AI wire CERT_NAME 매핑 검증용) 생성 후 비활성화 + 재등록
         MvcResult certAlias = mockMvc.perform(post("/api/v1/standard-entities/CERTIFICATION/CE001/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(aliasBody("자격증별칭-" + suffix, suffix)))
+                        .content(aliasBodyWithDecision("자격증별칭-" + suffix, certDecisionId)))
                 .andExpect(status().isCreated())
                 .andReturn();
         String inactiveAliasId = JsonPath.read(certAlias.getResponse().getContentAsString(), "$.aliasId");
@@ -444,7 +475,7 @@ class StandardMasterAndAliasApiTests {
         MvcResult reactivatedAlias = mockMvc.perform(post("/api/v1/standard-entities/CERTIFICATION/CE001/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(aliasBody("자격증별칭-" + suffix, suffix)))
+                        .content(aliasBodyWithDecision("자격증별칭-" + suffix, certDecisionId)))
                 .andExpect(status().isCreated())
                 .andReturn();
         String activeAliasId = JsonPath.read(reactivatedAlias.getResponse().getContentAsString(), "$.aliasId");
@@ -453,7 +484,7 @@ class StandardMasterAndAliasApiTests {
         jdbcTemplate.update("""
                 INSERT INTO entity_alias (id, entity_type, standard_id, alias_text, lookup_key, context_key, source, decision_id)
                 VALUES (?, 'CLIENT', 'C01', ?, ?, '', 'HR_CONFIRMED', ?)
-                """, aiKeyAliasId, "주식회사 에이아이키" + suffix, "에이아이키" + suffix, "DEC-AI-" + suffix);
+                """, aiKeyAliasId, "주식회사 에이아이키" + suffix, "에이아이키" + suffix, clientDecisionId);
 
         // 인증 헤더 없음 / 틀린 토큰 -> 401
         mockMvc.perform(get("/internal/api/v1/standards/export"))
@@ -514,10 +545,56 @@ class StandardMasterAndAliasApiTests {
         assertThat(aiKeyRow.get("lookup_key")).isEqualTo("에이아이키" + suffix);
     }
 
+    private String seedDecision(String decisionId, String entityType, String standardId, String status) {
+        String key = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String empId = "EMP_STD_" + key;
+        String fileId = "file-std-" + key;
+        String jobId = "job-std-" + key;
+        String rowId = fileId + ":1";
+
+        jdbcTemplate.update("""
+                INSERT INTO users (email, password_hash, name, role)
+                VALUES ('hr-seed@sk.com', 'hash', 'HR Seed', 'HR')
+                ON CONFLICT (email) DO NOTHING
+                """);
+        Long hrUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = 'hr-seed@sk.com'",
+                Long.class
+        );
+        Long actorUserId = "HR_CONFIRMED".equals(status) ? hrUserId : null;
+        String method = "HR_CONFIRMED".equals(status) ? "HR" : "JEV";
+
+        jdbcTemplate.update("INSERT INTO employee (id, display_name) VALUES (?, ?)", empId, empId);
+        jdbcTemplate.update("""
+                INSERT INTO profile_file (id, employee_id, input_kind, file_name, storage_path, sha256, version, status, is_active, uploaded_by)
+                VALUES (?, ?, 'MARKDOWN', 'seed.md', ?, ?, 1, 'REVIEW_REQUIRED', FALSE, ?)
+                """, fileId, empId, "profiles/" + empId + "/" + fileId + ".md", key + key + key + key + "0000000000000000", hrUserId);
+        jdbcTemplate.update("""
+                INSERT INTO processing_job (id, file_id, attempt, status, graph_sync_status, deadline_at)
+                VALUES (?, ?, 1, 'SUCCEEDED', 'NOT_REQUESTED', NOW() + INTERVAL '15 minutes')
+                """, jobId, fileId);
+        jdbcTemplate.update("""
+                INSERT INTO source_row (id, file_id, employee_id, line, section, cells)
+                VALUES (?, ?, ?, 1, 'project', '{}'::jsonb)
+                """, rowId, fileId, empId);
+        jdbcTemplate.update("""
+                INSERT INTO decision_log (
+                    id, job_id, source_row_id, mention_id, source_field, fragment_index,
+                    raw_text, entity_type, standard_id, status, method, actor_user_id, is_latest
+                )
+                VALUES (?, ?, ?, ?, 'role', 0, 'seed-raw', ?, ?, ?, ?, ?, TRUE)
+                """, decisionId, jobId, rowId, rowId + ":role:0", entityType, standardId, status, method, actorUserId);
+        return decisionId;
+    }
+
     private static String aliasBody(String aliasText, String decisionSuffix) {
+        return aliasBodyWithDecision(aliasText, "DEC-" + decisionSuffix);
+    }
+
+    private static String aliasBodyWithDecision(String aliasText, String decisionId) {
         return """
-                { "aliasText": "%s", "decisionId": "DEC-%s" }
-                """.formatted(aliasText, decisionSuffix);
+                { "aliasText": "%s", "decisionId": "%s" }
+                """.formatted(aliasText, decisionId);
     }
 
     private int count(String table) {
