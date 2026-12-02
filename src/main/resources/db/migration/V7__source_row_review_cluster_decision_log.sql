@@ -142,27 +142,34 @@ CREATE UNIQUE INDEX uq_processing_job_active_file
 
 -- =========================================================
 -- 5. V4 선행 테이블의 decision_log / review_cluster FK 연결
+--    기존 DB(V4~V6)에 API-013 등으로 선행 저장된 레거시 decision_id가 있어도
+--    마이그레이션이 실패하지 않도록 NOT VALID로 추가한다(신규 INSERT/UPDATE는 즉시 검증).
 -- =========================================================
 
 ALTER TABLE entity_alias
     ADD CONSTRAINT fk_entity_alias_decision_approval
     FOREIGN KEY (decision_id, source, entity_type, standard_id)
-    REFERENCES decision_log (id, status, entity_type, standard_id);
+    REFERENCES decision_log (id, status, entity_type, standard_id)
+    NOT VALID;
 
 ALTER TABLE entity_alias
     ADD CONSTRAINT fk_entity_alias_cluster
-    FOREIGN KEY (cluster_id) REFERENCES review_cluster (id);
+    FOREIGN KEY (cluster_id) REFERENCES review_cluster (id)
+    NOT VALID;
 
 ALTER TABLE organization_membership
     ADD CONSTRAINT fk_org_membership_decision
-    FOREIGN KEY (decision_id) REFERENCES decision_log (id);
+    FOREIGN KEY (decision_id) REFERENCES decision_log (id)
+    NOT VALID;
 
 ALTER TABLE project_client
     ADD CONSTRAINT fk_project_client_decision
     FOREIGN KEY (decision_id, source, project_id, client_id, relationship_kind)
-    REFERENCES decision_log (id, status, approved_project_id, standard_id, approved_client_kind);
+    REFERENCES decision_log (id, status, approved_project_id, standard_id, approved_client_kind)
+    NOT VALID;
 
 ALTER TABLE project_domain
     ADD CONSTRAINT fk_project_domain_decision
     FOREIGN KEY (decision_id, source, project_id, domain_id)
-    REFERENCES decision_log (id, status, approved_project_id, standard_id);
+    REFERENCES decision_log (id, status, approved_project_id, standard_id)
+    NOT VALID;
