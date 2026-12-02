@@ -1,0 +1,90 @@
+package com.jevra.server.chat;
+
+import com.jevra.server.ai.AiChatClient;
+import com.jevra.server.ai.AiUnavailableException;
+import com.jevra.server.ai.dto.AiChatRequest;
+import com.jevra.server.chat.dto.ChatRequest;
+import com.jevra.server.chat.dto.ChatResponse;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+
+/** 앱의 질문을 AI에 보내 해석하고, 결과 종류에 따라 앱에 돌려준다. */
+@Service
+public class ChatService {
+    private static final Logger log = LoggerFactory.getLogger(ChatService.class);
+    private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
+
+    private final AiChatClient ai;
+    private final ChatQueryHandler queryHandler;
+
+    public ChatService(AiChatClient ai, ChatQueryHandler queryHandler) {
+        this.ai = ai;
+        this.queryHandler = queryHandler;
+    }
+
+    public ChatResponse chat(ChatRequest request) {
+        LocalDate askedAt = LocalDate.now(SEOUL);
+        Map<String, Object> response;
+        try {
+            response = ai.chat(new AiChatRequest(request.conversationId(), askedAt, request.question(),
+                    history(request), request.pending(), request.option()));
+        } catch (AiUnavailableException e) {
+            log.warn("AI chat failed: conversationId={}", request.conversationId(), e);
+            throw ChatException.aiUnavailable(e);
+        }
+        return switch (String.valueOf(response.get("type"))) {
+            case "query" -> queryHandler.handle(request.question(), askedAt, response);
+            case "clarify" -> clarify(response);
+            case "notice" -> notice(String.valueOf(response.get("reason")), request.conversationId());
+            default -> {
+                log.warn("AI chat returned an unknown type: conversationId={}", request.conversationId());
+                throw ChatException.aiUnavailable(null);
+            }
+        };
+    }
+
+    private static List<AiChatRequest.Turn> history(ChatRequest request) {
+        if (request.history() == null) {
+            return List.of();
+        }
+        return request.history().stream()
+                .map(turn -> new AiChatRequest.Turn(turn.role(), turn.text(), turn.query())).toList();
+    }
+
+    private static ChatResponse clarify(Map<String, Object> response) {
+        return new ChatResponse.Clarify("clarify", text(response.get("about")), text(response.get("question")),
+                objects(response.get("options")), objects(response.get("resolved")), object(response.get("pending")));
+    }
+
+    private static ChatResponse notice(String reason, String conversationId) {
+        return switch (reason) {
+            case "OUT_OF_SCOPE" -> ChatResponse.Notice.of(reason, "인재·프로젝트 검색과 관련된 질문에만 답할 수 있어요.");
+            case "TOO_MANY_CLARIFY" -> ChatResponse.Notice.of(reason, "질문을 이해하지 못했어요. 조건을 바꿔 다시 질문해 주세요.");
+            case "INVALID_INPUT" -> throw ChatException.invalidInput();
+            case "NOT_FOUND" -> throw ChatException.notFound();
+            default -> {
+                log.warn("AI chat notice: conversationId={}, reason={}", conversationId, reason);
+                throw ChatException.aiUnavailable(null);
+            }
+        };
+    }
+
+    private static String text(Object value) {
+        return value instanceof String text ? text : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> object(Object value) {
+        return value instanceof Map<?, ?> map ? (Map<String, Object>) map : null;
+    }
+
+    private static List<Map<String, Object>> objects(Object value) {
+        return value instanceof List<?> list
+                ? list.stream().map(ChatService::object).filter(java.util.Objects::nonNull).toList() : List.of();
+    }
+}
