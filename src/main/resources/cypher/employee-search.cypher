@@ -1,6 +1,8 @@
 MATCH (employee)
 WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
   AND coalesce(employee.employeeId, employee.id) IS NOT NULL
+  // 조회 범위 (단기 지원: 팀장의 현재 팀원). null이면 전체 직원이다.
+  AND ($employeeIds IS NULL OR toString(coalesce(employee.employeeId, employee.id)) IN $employeeIds)
   AND ($minCareerYears IS NULL
        OR coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears, 0) >= $minCareerYears)
   // AI는 같은 기술을 skillIds(프로젝트 기술)와 memberSkillIds(보유기술)에 함께 넣는다. 둘 중 하나만 있어도 그 기술이 있는 것이다.

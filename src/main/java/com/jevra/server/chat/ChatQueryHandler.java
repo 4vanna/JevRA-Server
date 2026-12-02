@@ -9,6 +9,7 @@ import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.dto.GraphSearchResponse;
 import com.jevra.server.repository.GraphUnavailableException;
 import com.jevra.server.service.GraphSearchService;
+import com.jevra.server.service.Viewer;
 import jakarta.validation.Validator;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -40,9 +41,9 @@ public class ChatQueryHandler {
         this.validator = validator;
     }
 
-    public ChatResponse handle(String question, LocalDate askedAt, Map<String, Object> query) {
+    public ChatResponse handle(String question, LocalDate askedAt, Map<String, Object> query, Viewer viewer) {
         GraphSearchRequest request = request(query);
-        GraphSearchResponse found = search(request);
+        GraphSearchResponse found = search(request, viewer);
         List<Map<String, Object>> sameNames = sameNames(request, found.results());
         if (sameNames.size() > 1) {
             return askWhichEmployee(query, request, sameNames);
@@ -79,9 +80,9 @@ public class ChatQueryHandler {
         return request;
     }
 
-    private GraphSearchResponse search(GraphSearchRequest request) {
+    private GraphSearchResponse search(GraphSearchRequest request, Viewer viewer) {
         try {
-            return search.search(request);
+            return search.search(request, viewer);
         } catch (GraphUnavailableException e) {
             throw graphUnavailable(e);
         } catch (ResponseStatusException e) {
@@ -151,7 +152,7 @@ public class ChatQueryHandler {
                 text(row.get("employeeId")),
                 row.get("careerYears") instanceof Number years ? years.doubleValue() : null,
                 text(row.get("availableFrom")),
-                text(row.get("jobId")),
+                texts(row.get("jobIds")),
                 texts(row.get("skillsetIds")),
                 texts(row.get("memberSkillIds")),
                 objects(row.get("projects")).stream().map(project -> new Project(text(project.get("projectId")),

@@ -5,6 +5,7 @@ import com.jevra.server.ai.AiUnavailableException;
 import com.jevra.server.ai.dto.AiChatRequest;
 import com.jevra.server.chat.dto.ChatRequest;
 import com.jevra.server.chat.dto.ChatResponse;
+import com.jevra.server.service.Viewer;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
@@ -27,7 +28,8 @@ public class ChatService {
         this.queryHandler = queryHandler;
     }
 
-    public ChatResponse chat(ChatRequest request) {
+    /** @param viewer 로그인 사용자. 조회 범위(단기 지원의 팀원 등)를 정한다. */
+    public ChatResponse chat(ChatRequest request, Viewer viewer) {
         LocalDate askedAt = LocalDate.now(SEOUL);
         Map<String, Object> response;
         try {
@@ -38,7 +40,7 @@ public class ChatService {
             throw ChatException.aiUnavailable(e);
         }
         return switch (String.valueOf(response.get("type"))) {
-            case "query" -> queryHandler.handle(request.question(), askedAt, response);
+            case "query" -> queryHandler.handle(request.question(), askedAt, response, viewer);
             case "clarify" -> clarify(response);
             case "notice" -> notice(String.valueOf(response.get("reason")), request.conversationId());
             default -> {

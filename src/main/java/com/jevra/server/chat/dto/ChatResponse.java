@@ -12,7 +12,7 @@ public sealed interface ChatResponse {
     /**
      * 검색 결과.
      *
-     * @param status   OK 또는 PLANNED(지원 예정)
+     * @param status   OK, PLANNED(지원 예정), NO_TEAM(단기 지원: 팀장이 아니거나 현재 팀원이 없음). OK가 아니면 message를 보여준다.
      * @param query    이해한 조건. 앱이 다음 질문의 history에 그대로 담아 보낸다.
      * @param resolved 질문 속 표현을 어떻게 이해했는지
      * @param results  사람 목록이면 적합도 순이고 fitLabel, reasons, unmet을 함께 담는다.

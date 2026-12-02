@@ -66,6 +66,20 @@ JWT_SECRET=local-dev-secret-key-at-least-32-bytes \
 - 기본 포트: 8080
 - 서버 기동 시 Flyway가 `src/main/resources/db/migration/`의 마이그레이션을 자동 적용합니다.
 
+### 직원 명단 적재
+
+가상 프로필 200명(V001~V200)을 PostgreSQL `employee`에 넣습니다. 경력 MD 업로드, HR 사용자 관리, 팀장 조회 범위가 이 명단을 씁니다.
+AI 전처리 결과(`JevRA-AI/out/preprocessed`)의 구성원 ID만 넣고, 이미 있는 직원은 건드리지 않습니다. 직무·스킬셋 등 경력 데이터는 넣지 않습니다.
+`JevRA-AI/out/`은 `.gitignore` 대상이므로 새로 clone한 환경이면 먼저 `JevRA-AI`에서 `python src/preprocess/run.py data/generated/*.md --out out`을 실행해 전처리 결과를 생성하세요.
+`employee` 테이블은 Flyway가 만들므로 서버를 한 번 띄운 DB에서 실행합니다.
+
+```bash
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra \
+PGUSER=jevra \
+PGPASSWORD=your-password \
+./gradlew loadEmployees                      # AI 저장소가 ../JevRA-AI가 아니면 --args=<경로>
+```
+
 ## 상태 확인
 
 ```bash
@@ -179,10 +193,11 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `similar_experience` | `target.similarToProjectId`가 있으면 그 프로젝트와 기술이 겹치는 직원(다른 조건도 함께 적용), 없으면 조건에 맞는 직원 |
 | `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
 | `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
-| `available_staff`, `short_term_support`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+| `short_term_support` | 로그인한 팀장이 지금 맡은 팀의 현재 팀원(본인 제외) 중 조건에 맞고 투입 가능한 직원. 시점이 없으면 이번 달 기준. 팀장이 아니거나 현재 팀원이 없으면 `status: NO_TEAM`, 안내 `message`, 빈 결과 |
+| `available_staff`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
 - 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
-- 직원 결과에는 후보 랭킹 근거(`skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`과, 랭킹 명세가 하나만 받는 `jobId`는 `null`입니다.
+- 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
 - `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
 - 직무·직무등급·스킬셋은 직원 노드의 속성(`jobIds`, `jobGradeIds`, `skillsetIds`)으로 적재되어 검색 조건으로 쓸 수 있습니다. 노드가 아니라서 그래프 화면에는 보이지 않습니다.
@@ -196,7 +211,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
 | 응답 `type` | 내용 | 앱이 할 일 |
 |---|---|---|
-| `answer` | `status`(`OK`, `PLANNED`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
+| `answer` | `status`(`OK`, `PLANNED`, `NO_TEAM`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
 | `clarify` | `about`, `question`, `options`, `resolved`, `pending` | 고른 보기를 `option`, 그 `label`을 `question`, 받은 `pending`을 그대로 보냄 |
 | `notice` | `reason`, `message` | 안내 표시 |
 
@@ -216,7 +231,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
-| GET | /api/v1/users/me | Bearer | 내 정보 |
+| GET | /api/v1/users/me | Bearer | 내 정보 (HR이 지정한 현재 팀 `team` 포함) |
 
 로그인·재발급 응답:
 
@@ -226,7 +241,8 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
   "tokenType": "Bearer",
   "expiresIn": 1800,
   "refreshToken": "랜덤 문자열",
-  "user": {"id": 1, "email": "pm@sk.com", "name": "홍길동", "role": "PM", "employeeId": "V072"}
+  "user": {"id": 1, "email": "pm@sk.com", "name": "홍길동", "role": "PM", "employeeId": "V072",
+           "team": {"id": "T001", "name": "Intelli. Control System ADU"}}
 }
 ```
 
@@ -235,6 +251,26 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - 이미 쓴 Refresh 토큰이 다시 들어오면 탈취로 보고 그 사용자의 Refresh 토큰을 모두 폐기합니다.
 - Access 토큰의 `role` 클레임은 `ROLE_PM`, `ROLE_HR`, `ROLE_TEAM_LEAD`, `ROLE_EMPLOYEE` 권한으로 바뀝니다.
 - `employeeId`가 연결된 계정은 Access 토큰에 `employeeId` 클레임이 함께 포함됩니다.
+- `user.team`은 HR이 지정한 현재 팀입니다. 구성원 ID가 없거나 팀이 없으면 `null`입니다.
+- HR이 삭제한 계정은 로그인·재발급이 401이고, 남은 Access 토큰으로 `/users/me`를 불러도 401입니다.
+
+### HR 사용자 관리 API
+
+모두 HR 전용입니다 (다른 역할은 403).
+
+| 메서드 | 경로 | 설명 |
+|---|---|---|
+| GET | /api/v1/admin/users | 활성 사용자 목록. `q`(이름·이메일·구성원 ID), `role`, `teamId`, `page`(기본 0), `size`(1~100, 기본 20) |
+| PATCH | /api/v1/admin/users/{userId} | `{role?, teamId?, jobId?, position?}` 부분 수정. 보내지 않은 칸은 그대로, 빈 문자열은 지정 해제 |
+| DELETE | /api/v1/admin/users/{userId} | 소프트 삭제 + Refresh 토큰 전체 폐기. 이미 삭제됐으면 그대로 204 |
+
+목록 항목: `{userId, email, name, role, employeeId, team: {id, name}, job: {id, name}, position, createdAt}` (수정 응답도 같은 모양)
+
+- 팀을 바꾸면 소속 이력(`organization_membership`)의 현재 행을 오늘 날짜로 끝내고 새 행을 추가합니다. 직원 명단에 없던 구성원은 계정 이름으로 만듭니다.
+- `role: "TEAM_LEAD"`와 `teamId`를 함께 보내면 그 팀의 팀장이 됩니다 (기존 팀장의 팀장 지정은 해제되며, 기존 팀장의 역할(`TEAM_LEAD`)은 자동 강등되지 않으므로 필요 시 별도로 변경합니다). 팀장이 아니게 되거나 팀장 계정이 삭제되면 맡던 팀의 팀장 지정도 함께 해제됩니다.
+- 대표 직무(`jobId`)는 HR이 정하는 값으로, 경력기술서에서 정규화된 직무와 별개입니다.
+- 역할 변경은 그 사용자의 다음 토큰 재발급 때 Access 토큰에 반영됩니다. 단, HR 사용자 관리 API는 요청자가 현재도 활성 HR인지 DB에서 확인하므로 강등·삭제된 HR은 토큰 만료 전에도 즉시 403(`HR_REQUIRED`)으로 차단됩니다.
+- 오류 `code`: 400 `USER_EMPLOYEE_NOT_LINKED`(구성원 ID 없는 계정에 팀·직무·직책), `TEAM_NOT_FOUND`, `JOB_NOT_FOUND`, `CANNOT_CHANGE_OWN_ROLE`, `CANNOT_DELETE_SELF` / 403 `HR_REQUIRED` / 404 `USER_NOT_FOUND`
 
 ### 역할별 API 제한
 

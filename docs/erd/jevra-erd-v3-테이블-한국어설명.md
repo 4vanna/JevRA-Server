@@ -96,7 +96,8 @@
 | `name` | 이름 | `varchar(100)` | NOT NULL | 화면에 표시할 사용자 이름 |
 | `role` | 권한 역할 | `varchar(20)` | NOT NULL, CHECK | `HR` \| `TEAM_LEAD` \| `PM` |
 | `employee_id` | 연결 구성원 ID | `text` | NULL, UNIQUE, FK → `employee.id` | 사내 구성원 매핑(팀장 권한 판별용) |
-| `is_active` | 계정 활성 여부 | `boolean` | NOT NULL, 기본 `true` | 비활성화(퇴사·정지) 시 `false` |
+| `is_active` | 계정 활성 여부 | `boolean` | NOT NULL, 기본 `true` | HR 삭제(퇴사·정지) 시 `false`. 로그인·토큰 재발급 차단 |
+| `deleted_at` | 삭제 일시 | `timestamptz` | NULL | HR이 삭제한 시각 |
 | `created_at` | 가입 일시 | `timestamptz` | NOT NULL, 기본 `now()` | 계정 생성 시각 |
 
 ---
@@ -172,6 +173,8 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `id` | 구성원 ID | `text` | PK | 사내 직원 식별자(예: `P04`) |
 | `display_name` | 표시 이름 | `text` | NOT NULL | 직원 성명 |
 | `current_team_id` | 현재 팀 ID(캐시) | `text` | NULL, FK → `team.id` | 화면 표시용 캐시(권한 판별은 `organization_membership` 기준) |
+| `current_job_id` | 대표 직무 ID | `text` | NULL, FK → `job.id` | HR이 지정한 대표 직무(경력기술서에서 정규화된 `employee_job_skillset`과 별개) |
+| `position` | 직책 | `varchar(50)` | NULL | HR이 지정한 직책 |
 
 ---
 
@@ -393,6 +396,7 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `id` | 처리 잡 ID | `text` | PK | 비동기 작업 식별자 |
 | `file_id` | 대상 파일 ID | `text` | NOT NULL, FK → `profile_file.id` | 처리 중인 프로필 제출본 |
 | `attempt` | 시도 회차 | `int` | NOT NULL | 최초 1, 재시도 시 2, 3... |
+| `auto_retry_count` | 자동 재시도 횟수 | `int` | NOT NULL, 기본 `0` | 일시 장애 자동 재시도 누적 횟수(API-019·020 `autoRetryCount`) |
 | `status` | AI 처리 상태 | `varchar(20)` | NOT NULL, CHECK | `QUEUED` \| `RUNNING` \| `SUCCEEDED` \| `FAILED` |
 | `graph_sync_status` | 그래프 동기화 상태 | `varchar(20)` | NOT NULL, CHECK | `NOT_REQUESTED` \| `PENDING` \| `RUNNING` \| `SYNCED` \| `FAILED` \| `SUPERSEDED` |
 | `catalog_version` | 표준 사전 버전 | `text` | NOT NULL | 잡 생성 시점의 `standard.yml` 버전 |
@@ -496,6 +500,9 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `cluster_id` | 원본 검토 그룹 ID | `text` | NULL, FK → `review_cluster.id` | 묶음 검토로 생성된 경우 연결 |
 | `is_active` | 활성 여부 | `boolean` | NOT NULL, 기본 `true` | 활성 별칭 중 `(entity_type, lookup_key, context_key)` 유일 |
 | `deactivated_at` | 비활성화 일시 | `timestamptz` | NULL | 정정·철회로 별칭을 내린 시각 |
+| `created_at` | 등록 일시 | `timestamptz` | NOT NULL, 기본 `now()` | 별칭 등록 시각 (목록 정렬) |
+
+> 별칭·표준이 바뀔 때마다 단일 행 메타 테이블 `standard_catalog_meta.catalog_version`을 올립니다 (API-011·013·014 응답 `catalogVersion`, AI 내보내기 API-049 `version`). 업무 데이터가 아닌 운영 메타라 위 38개 목록에는 넣지 않았습니다.
 
 ---
 

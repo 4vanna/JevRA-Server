@@ -44,7 +44,8 @@ Table users {
   name varchar(100) [not null]
   role varchar(20) [not null, note: 'CHECK: HR | TEAM_LEAD | PM (Role.java 기준)']
   employee_id text [null, unique, note: '사내 구성원 매핑 (팀장 권한 범위 판별)']
-  is_active boolean [not null, default: true]
+  is_active boolean [not null, default: true, note: 'HR 삭제 시 false (소프트 삭제, 로그인·토큰 재발급 차단)']
+  deleted_at timestamptz [null, note: 'HR 삭제 시각']
   created_at timestamptz [not null, default: `now()`]
 }
 
@@ -97,6 +98,8 @@ Table employee {
   id text [pk, note: '🟢 구성원 ID (예: P04) → Neo4j :Employee']
   display_name text [not null]
   current_team_id text [null, note: '표시용 캐시. 팀장 권한은 현재 유효한 소속 이력에서 확인']
+  current_job_id text [null, ref: > job.id, note: 'HR이 지정한 대표 직무 (정규화된 employee_job_skillset과 별개)']
+  position varchar(50) [null, note: 'HR이 지정한 직책']
 }
 
 Table client {
@@ -267,6 +270,7 @@ Table processing_job {
   id text [pk]
   file_id text [not null]
   attempt int [not null]
+  auto_retry_count int [not null, default: 0, note: '자동 재시도 횟수 (API-019·020 autoRetryCount)']
   status varchar(20) [not null, note: 'CHECK: QUEUED|RUNNING|SUCCEEDED|FAILED']
   graph_sync_status varchar(20) [not null, note: 'CHECK: NOT_REQUESTED|PENDING|RUNNING|SYNCED|FAILED|SUPERSEDED']
   catalog_version text [null, note: 'standard.yml 버전. MVP는 비움(2026-11-25 결정), AI 응답에 버전이 오면 채움']
@@ -371,6 +375,7 @@ Table entity_alias {
   cluster_id text [null]
   is_active boolean [not null, default: true]
   deactivated_at timestamptz [null]
+  created_at timestamptz [not null, default: `now()`, note: '등록 시각 (별칭 목록 정렬)']
 
   checks {
     `(source = 'SEED' AND decision_id IS NULL) OR (source = 'HR_CONFIRMED' AND decision_id IS NOT NULL)`
@@ -378,6 +383,13 @@ Table entity_alias {
   Indexes {
     (entity_type, lookup_key, context_key, `(CASE WHEN is_active THEN TRUE END)`) [unique, name: 'uq_entity_alias_active', note: 'PostgreSQL partial UNIQUE: CREATE UNIQUE INDEX uq_entity_alias_active ON entity_alias (entity_type, lookup_key, context_key) WHERE is_active = true']
   }
+}
+
+Table standard_catalog_meta {
+  id smallint [pk, note: 'CHECK (id = 1) — 단일 행']
+  version_seq bigint [not null, default: 1]
+  catalog_version text [not null, default: `'v1'`, note: '표준·별칭이 바뀔 때마다 증가 (API-011·013·014 응답 catalogVersion, API-049 version)']
+  updated_at timestamptz [not null, default: `now()`]
 }
 
 // =========================================================

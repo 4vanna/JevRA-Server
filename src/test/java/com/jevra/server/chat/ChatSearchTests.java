@@ -25,6 +25,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -37,6 +38,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -74,6 +76,9 @@ class ChatSearchTests {
 
     @Autowired
     Neo4jClient neo4j;
+
+    @Autowired
+    JdbcClient jdbc;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -122,6 +127,9 @@ class ChatSearchTests {
         assertThat(rankSent("$.candidates[*].employeeId")).isEqualTo(List.of("V001", "V002"));
         assertThat(rankSent("$.candidates[0].careerYears")).isEqualTo(10.0);
         assertThat(rankSent("$.candidates[0].availableFrom")).isNull();
+        // 직무는 여러 개라 목록으로 보낸다 (JevRA-AI#112)
+        assertThat(rankSent("$.candidates[0].jobIds")).isEqualTo(List.of("J02", "J05"));
+        assertThat(rankSent("$.candidates[0].skillsetIds")).isEqualTo(List.of("SS10"));
         assertThat(rankSent("$.candidates[0].projects[0].projectId")).isEqualTo("P0001");
         assertThat(rankSent("$.candidates[0].projects[0].skillIds")).isEqualTo(List.of("S001"));
         assertThat(rankSent("$.candidates[0].projects[0].start")).isEqualTo("2026-01");
@@ -196,6 +204,64 @@ class ChatSearchTests {
                 .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V002"))));
     }
 
+    @AfterEach
+    void removeTeams() {
+        jdbc.sql("DELETE FROM organization_membership WHERE id LIKE 'OM9-%'").update();
+        jdbc.sql("DELETE FROM team WHERE id IN ('T901', 'T902')").update();
+        jdbc.sql("DELETE FROM employee WHERE id LIKE 'V9%'").update();
+    }
+
+    @Test
+    void shortTermSupportFindsOnlyTheLeadersAvailableMembers() throws Exception {
+        team("T901", "V900", "V900", "V901", "V902", "V903", "V904", "V905");
+        team("T902", "V950", "V951");
+        // 지난 소속, 취소된 소속은 지금 팀원이 아니다.
+        jdbc.sql("UPDATE organization_membership SET is_current = FALSE WHERE id = 'OM9-T901-V903'").update();
+        jdbc.sql("UPDATE organization_membership SET is_active = FALSE WHERE id = 'OM9-T901-V904'").update();
+        for (String id : List.of("V900", "V901", "V903", "V904", "V905", "V950", "V951")) {
+            load(id, id);
+        }
+        loadBusy("V902");
+        AI.body = """
+                {"type": "query", "intent": "short_term_support",
+                 "filters": {"skillIds": ["S001"], "availability": {"from": "2027-01", "to": "2027-01"}},
+                 "target": {}, "resolved": [], "limit": 20}""";
+        AI.rankBody = """
+                {"ranked": [{"employeeId": "V905", "fitScore": 0.8, "fitLabel": "GOOD"},
+                            {"employeeId": "V901", "fitScore": 0.4, "fitLabel": "PARTIAL"}], "method": "jev"}""";
+
+        ask("다음 달 단기 지원 보낼 수 있는 팀원 있어?", Role.TEAM_LEAD, "V900").andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("OK")))
+                // 팀장 본인(V900), 참여 중(V902), 지난·취소된 소속(V903, V904), 다른 팀(V951)은 빠진다.
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V905", "V901"))))
+                .andExpect(jsonPath("$.results[0].fitLabel", is("GOOD")))
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("EMPLOYEE:V905", "EMPLOYEE:V901"))));
+        assertThat(rankSent("$.query.intent")).isEqualTo("short_term_support");
+        assertThat(rankSent("$.candidates[*].employeeId")).isEqualTo(List.of("V901", "V905"));
+    }
+
+    @Test
+    void shortTermSupportTellsOthersThatItIsForTeamLeads() throws Exception {
+        team("T901", "V900", "V901");
+        load("V901", "V901");
+        AI.body = """
+                {"type": "query", "intent": "short_term_support", "filters": {}, "target": {}, "limit": 20}""";
+
+        for (Role role : List.of(Role.HR, Role.PM, Role.EMPLOYEE)) {
+            ask("단기 지원 보낼 사람", role, "V900").andExpect(status().isOk())
+                    .andExpect(jsonPath("$.type", is("answer")))
+                    .andExpect(jsonPath("$.status", is("NO_TEAM")))
+                    .andExpect(jsonPath("$.message").isNotEmpty())
+                    .andExpect(jsonPath("$.query.intent", is("short_term_support")))
+                    .andExpect(jsonPath("$.results", hasSize(0)))
+                    .andExpect(jsonPath("$.graph.nodes", hasSize(0)));
+        }
+        // 팀을 맡지 않은 팀장
+        ask("단기 지원 보낼 사람", Role.TEAM_LEAD, "V901").andExpect(jsonPath("$.status", is("NO_TEAM")));
+        assertThat(AI.lastRankBody).isNull();
+    }
+
     @Test
     void tellsPlannedPurposesWithTheConditions() throws Exception {
         AI.body = """
@@ -214,12 +280,43 @@ class ChatSearchTests {
                 List.of(new Client("C02", "SK텔레콤", "SK그룹")));
         var participation = new Participation(project, employeeId + ":1", List.of("R14"), List.of("S001"),
                 LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), false, null, FactSource.JEV, 0.9);
-        sync.sync(new CareerGraph(new Employee(employeeId, name, 10.0), List.of(participation), List.of()),
-                LocalDate.of(2026, 11, 30));
+        var employee = new Employee(employeeId, name, 10.0, List.of("J05", "J02"), List.of("G3"), List.of("SS10"));
+        sync.sync(new CareerGraph(employee, List.of(participation), List.of()), LocalDate.of(2026, 11, 30));
+    }
+
+    /** 팀과 팀원을 PostgreSQL에 넣는다. 팀장도 자기 팀에 소속될 수 있다. */
+    private void team(String teamId, String leaderId, String... memberIds) {
+        employee(leaderId);
+        jdbc.sql("INSERT INTO team (id, name, leader_employee_id) VALUES (?, ?, ?)")
+                .params(teamId, teamId, leaderId).update();
+        for (String memberId : memberIds) {
+            employee(memberId);
+            jdbc.sql("INSERT INTO organization_membership (id, employee_id, team_id, start_date, is_current) "
+                            + "VALUES (?, ?, ?, DATE '2025-01-01', TRUE)")
+                    .params("OM9-" + teamId + "-" + memberId, memberId, teamId).update();
+        }
+    }
+
+    private void employee(String employeeId) {
+        jdbc.sql("INSERT INTO employee (id, display_name) VALUES (?, ?) ON CONFLICT DO NOTHING")
+                .params(employeeId, employeeId).update();
+    }
+
+    /** 지금도 프로젝트에 참여 중이라 투입할 수 없는 직원 */
+    private void loadBusy(String employeeId) {
+        var project = new Project("P0002", "운영", "운영", 2026, false, List.of("D01"), List.of());
+        var participation = new Participation(project, employeeId + ":1", List.of("R14"), List.of("S001"),
+                LocalDate.of(2026, 6, 1), null, true, null, FactSource.JEV, 0.9);
+        var employee = new Employee(employeeId, employeeId, 10.0, List.of("J05"), List.of("G3"), List.of("SS10"));
+        sync.sync(new CareerGraph(employee, List.of(participation), List.of()), LocalDate.of(2026, 11, 30));
     }
 
     private ResultActions ask(String question) throws Exception {
-        String token = tokens.issue(new User(1L, "test@sk.com", null, "테스트", Role.PM, null));
+        return ask(question, Role.PM, null);
+    }
+
+    private ResultActions ask(String question, Role role, String employeeId) throws Exception {
+        String token = tokens.issue(new User(1L, "test@sk.com", null, "테스트", role, employeeId));
         return mockMvc.perform(post("/api/v1/chat").contentType(MediaType.APPLICATION_JSON)
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .content("{\"conversationId\": \"c-001\", \"question\": \"" + question + "\"}"));
