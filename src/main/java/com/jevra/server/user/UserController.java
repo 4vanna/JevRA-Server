@@ -19,12 +19,16 @@ public class UserController {
         this.userRepository = userRepository;
     }
 
-    /** Access 토큰의 사용자 정보. 앱 시작 시 로그인 상태 확인용. */
+    /**
+     * Access 토큰의 사용자 정보. 앱 시작 시 로그인 상태 확인용, 마이페이지의 소속 팀 표시용.
+     * HR이 삭제한 계정은 남은 Access 토큰으로 불러도 401.
+     */
     @GetMapping("/me")
     public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
         long userId = Long.parseLong(jwt.getSubject());
         return userRepository.findById(userId)
-                .map(UserResponse::from)
+                .filter(user -> userRepository.isActive(user.id()))
+                .map(user -> UserResponse.from(user, userRepository.findCurrentTeam(user.employeeId()).orElse(null)))
                 .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, "사용자를 찾을 수 없습니다."));
     }
 }

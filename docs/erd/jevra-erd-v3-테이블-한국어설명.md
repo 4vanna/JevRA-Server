@@ -96,7 +96,8 @@
 | `name` | 이름 | `varchar(100)` | NOT NULL | 화면에 표시할 사용자 이름 |
 | `role` | 권한 역할 | `varchar(20)` | NOT NULL, CHECK | `HR` \| `TEAM_LEAD` \| `PM` |
 | `employee_id` | 연결 구성원 ID | `text` | NULL, UNIQUE, FK → `employee.id` | 사내 구성원 매핑(팀장 권한 판별용) |
-| `is_active` | 계정 활성 여부 | `boolean` | NOT NULL, 기본 `true` | 비활성화(퇴사·정지) 시 `false` |
+| `is_active` | 계정 활성 여부 | `boolean` | NOT NULL, 기본 `true` | HR 삭제(퇴사·정지) 시 `false`. 로그인·토큰 재발급 차단 |
+| `deleted_at` | 삭제 일시 | `timestamptz` | NULL | HR이 삭제한 시각 |
 | `created_at` | 가입 일시 | `timestamptz` | NOT NULL, 기본 `now()` | 계정 생성 시각 |
 
 ---
@@ -172,6 +173,8 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `id` | 구성원 ID | `text` | PK | 사내 직원 식별자(예: `P04`) |
 | `display_name` | 표시 이름 | `text` | NOT NULL | 직원 성명 |
 | `current_team_id` | 현재 팀 ID(캐시) | `text` | NULL, FK → `team.id` | 화면 표시용 캐시(권한 판별은 `organization_membership` 기준) |
+| `current_job_id` | 대표 직무 ID | `text` | NULL, FK → `job.id` | HR이 지정한 대표 직무(경력기술서에서 정규화된 `employee_job_skillset`과 별개) |
+| `position` | 직책 | `varchar(50)` | NULL | HR이 지정한 직책 |
 
 ---
 

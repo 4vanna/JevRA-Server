@@ -44,7 +44,8 @@ Table users {
   name varchar(100) [not null]
   role varchar(20) [not null, note: 'CHECK: HR | TEAM_LEAD | PM (Role.java 기준)']
   employee_id text [null, unique, note: '사내 구성원 매핑 (팀장 권한 범위 판별)']
-  is_active boolean [not null, default: true]
+  is_active boolean [not null, default: true, note: 'HR 삭제 시 false (소프트 삭제, 로그인·토큰 재발급 차단)']
+  deleted_at timestamptz [null, note: 'HR 삭제 시각']
   created_at timestamptz [not null, default: `now()`]
 }
 
@@ -97,6 +98,8 @@ Table employee {
   id text [pk, note: '🟢 구성원 ID (예: P04) → Neo4j :Employee']
   display_name text [not null]
   current_team_id text [null, note: '표시용 캐시. 팀장 권한은 현재 유효한 소속 이력에서 확인']
+  current_job_id text [null, ref: > job.id, note: 'HR이 지정한 대표 직무 (정규화된 employee_job_skillset과 별개)']
+  position varchar(50) [null, note: 'HR이 지정한 직책']
 }
 
 Table client {

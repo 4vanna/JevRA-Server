@@ -1,5 +1,6 @@
 package com.jevra.server.user;
 
+import com.jevra.server.user.dto.NamedRef;
 import java.util.Optional;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -44,6 +45,31 @@ public class UserRepository {
         return jdbcClient.sql("SELECT " + COLUMNS + " FROM users WHERE employee_id = ?")
                 .param(employeeId)
                 .query(ROW_MAPPER)
+                .optional();
+    }
+
+    /** HR이 삭제(소프트 삭제)하지 않은 계정인지. 없는 계정이면 false. */
+    public boolean isActive(long id) {
+        return jdbcClient.sql("SELECT is_active FROM users WHERE id = ?")
+                .param(id)
+                .query(Boolean.class)
+                .optional()
+                .orElse(false);
+    }
+
+    /** 구성원의 현재 팀 ({@code employee.current_team_id}). 구성원 ID가 없거나 팀 미배정이면 비어 있다. */
+    public Optional<NamedRef> findCurrentTeam(String employeeId) {
+        if (employeeId == null) {
+            return Optional.empty();
+        }
+        return jdbcClient.sql("""
+                        SELECT t.id, t.name
+                        FROM employee e
+                        JOIN team t ON t.id = e.current_team_id
+                        WHERE e.id = ?
+                        """)
+                .param(employeeId)
+                .query((rs, rowNum) -> new NamedRef(rs.getString("id"), rs.getString("name")))
                 .optional();
     }
 
