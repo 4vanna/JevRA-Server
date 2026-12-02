@@ -14,8 +14,10 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,11 +42,17 @@ class AiStandardsRefreshIntegrationTests {
     private static final CopyOnWriteArrayList<String> RECEIVED_PATHS = new CopyOnWriteArrayList<>();
     private static final CopyOnWriteArrayList<String> RECEIVED_UPGRADES = new CopyOnWriteArrayList<>();
     private static final AtomicInteger RESPONSE_STATUS = new AtomicInteger(200);
+    private static final AtomicInteger DELAY_MILLIS = new AtomicInteger(0);
 
     static {
         try {
             MOCK_AI = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
             MOCK_AI.createContext("/", exchange -> {
+                try {
+                    Thread.sleep(DELAY_MILLIS.get());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
                 RECEIVED_PATHS.add(exchange.getRequestMethod() + " " + exchange.getRequestURI().getPath());
                 String upgrade = exchange.getRequestHeaders().getFirst("Upgrade");
                 if (upgrade != null) {
@@ -57,6 +65,7 @@ class AiStandardsRefreshIntegrationTests {
                     out.write(body);
                 }
             });
+            MOCK_AI.setExecutor(Executors.newCachedThreadPool());
             MOCK_AI.start();
         } catch (IOException e) {
             throw new RuntimeException(e);
@@ -79,6 +88,7 @@ class AiStandardsRefreshIntegrationTests {
         RECEIVED_PATHS.clear();
         RECEIVED_UPGRADES.clear();
         RESPONSE_STATUS.set(200);
+        DELAY_MILLIS.set(0);
     }
 
     @Autowired
@@ -120,6 +130,7 @@ class AiStandardsRefreshIntegrationTests {
                 .andReturn();
         String aliasId = JsonPath.read(aliasCreated.getResponse().getContentAsString(), "$.aliasId");
 
+        awaitReceived(2);
         assertThat(RECEIVED_PATHS).containsExactly(
                 "POST /api/v1/standards/refresh",
                 "POST /api/v1/standards/refresh"
@@ -132,6 +143,35 @@ class AiStandardsRefreshIntegrationTests {
                         .header(HttpHeaders.AUTHORIZATION, token))
                 .andExpect(status().isNoContent());
 
+        awaitReceived(3);
         assertThat(RECEIVED_PATHS).hasSize(3);
+    }
+
+    @Test
+    void AI가_느려도_HR_응답은_AI_갱신을_기다리지_않는다() throws Exception {
+        DELAY_MILLIS.set(3_000);
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+
+        long started = System.nanoTime();
+        mockMvc.perform(post("/api/v1/standard-entities/CLIENT/C01/aliases")
+                        .header(HttpHeaders.AUTHORIZATION, hrBearer())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "aliasText": "느린AI별칭-%s", "decisionId": "DEC-%s" }
+                                """.formatted(suffix, suffix)))
+                .andExpect(status().isCreated());
+        long elapsedMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
+
+        assertThat(elapsedMillis).isLessThan(2_000);
+        assertThat(RECEIVED_PATHS).isEmpty();          // 응답 시점에는 AI가 아직 처리 중
+        awaitReceived(1);                               // 통지는 뒤에서 결국 나간다
+    }
+
+    /** 통지는 별도 스레드에서 나가므로 AI(가짜 서버)가 받을 때까지 기다린다. */
+    private static void awaitReceived(int count) throws InterruptedException {
+        long deadline = System.nanoTime() + Duration.ofSeconds(10).toNanos();
+        while (RECEIVED_PATHS.size() < count && System.nanoTime() < deadline) {
+            Thread.sleep(20);
+        }
     }
 }

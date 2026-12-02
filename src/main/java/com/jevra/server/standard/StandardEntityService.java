@@ -19,7 +19,8 @@ import org.springframework.transaction.support.TransactionTemplate;
  * 표준 엔티티 11종 조회·상세·신규 등록(API-009~011) 및 별칭 조회·추가·비활성화(API-012~014) 서비스.
  *
  * <p>표준 마스터 또는 별칭이 변경되면 PostgreSQL 트랜잭션 커밋 완료 직후
- * {@link AiStandardsRefreshClient#notifyRefresh(String)}를 호출해 AI 서버 캐시를 갱신한다.
+ * {@link AiStandardsRefreshClient#notifyRefresh(String)}로 AI 서버 캐시 갱신을 예약한다.
+ * 통지는 별도 스레드에서 나가므로 HR 응답은 AI를 기다리지 않는다.
  */
 @Service
 public class StandardEntityService {
