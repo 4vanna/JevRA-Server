@@ -156,7 +156,6 @@ class GraphQueryTests {
         }
         for (String query : List.of(
                 "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
-                "\"intent\": \"short_term_support\", \"filters\": {\"availability\": {\"from\": \"2026-12\", \"to\": \"2026-12\"}}, \"target\": {}",
                 "\"intent\": \"growth_check\", \"filters\": {\"skillsetIds\": [\"SS13\"]}, \"target\": {\"employeeName\": \"홍길동\"}",
                 "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
@@ -164,6 +163,12 @@ class GraphQueryTests {
                     .andExpect(jsonPath("$.status", is("PLANNED")))
                     .andExpect(jsonPath("$.results", hasSize(0)));
         }
+        // 단기 지원은 로그인한 팀장의 팀원 안에서만 찾는다. 로그인 정보가 없으면 찾지 않는다.
+        search("""
+                {"type": "query", "intent": "short_term_support", "filters": {}, "target": {}, "limit": 20}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("NO_TEAM")))
+                .andExpect(jsonPath("$.results", hasSize(0)));
         search("""
                 {"type": "query", "intent": "project_detail", "target": {}}""").andExpect(status().isBadRequest());
     }

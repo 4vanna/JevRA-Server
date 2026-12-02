@@ -4,18 +4,27 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * @param status  OK 또는 PLANNED(지원 예정)
+ * @param status  OK, PLANNED(지원 예정), NO_TEAM(조회할 팀원이 없음)
  * @param message 화면에 보여줄 안내. OK이면 null
  */
 public record GraphSearchResponse(Status status, String message, List<Map<String, Object>> results, GraphData graph) {
 
     public enum Status {
         OK,
-        PLANNED
+        PLANNED,
+        /** 단기 지원: 팀장이 아니거나 맡은 팀에 현재 팀원이 없다. */
+        NO_TEAM
     }
+
+    public static final String NOT_TEAM_LEAD = "단기 지원은 팀을 맡은 팀장만 조회할 수 있어요. 다른 조건으로 사람을 찾아 보세요.";
+    public static final String NO_TEAM_MEMBERS = "지금 맡고 있는 팀에 현재 팀원이 없어요.";
 
     public static GraphSearchResponse of(List<Map<String, Object>> results, GraphData graph) {
         return new GraphSearchResponse(Status.OK, null, results, graph);
+    }
+
+    public static GraphSearchResponse noTeam(String message) {
+        return new GraphSearchResponse(Status.NO_TEAM, message, List.of(), GraphData.EMPTY);
     }
 
     public static GraphSearchResponse planned() {
