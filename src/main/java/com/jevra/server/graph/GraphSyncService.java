@@ -88,6 +88,9 @@ public class GraphSyncService {
         employeeParameters.put("employeeId", employee.employeeId());
         employeeParameters.put("name", employee.name());
         employeeParameters.put("careerYears", employee.careerYears());
+        employeeParameters.put("jobIds", employee.jobIds());
+        employeeParameters.put("jobGradeIds", employee.jobGradeIds());
+        employeeParameters.put("skillsetIds", employee.skillsetIds());
         repository.execute(Command.UPSERT_EMPLOYEE, employeeParameters);
         repository.execute(Command.CLEAR_EMPLOYEE, Map.of("employeeId", employee.employeeId()));
 

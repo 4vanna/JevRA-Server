@@ -69,9 +69,17 @@ class GraphLoadTests {
                 mention("V001:3", "project", "AUTO", "P2", "alias", "별칭: jev 판정 (2026)"),
                 mention("V001:4", "project", "EXCLUDED", "", "rule", ""),
                 mention("V001:9", "member_skill", "AUTO", "MS009", "rule", "")));
+        // 직무 표는 두 개(profile_job, member_job)라 같은 직무가 여러 행에 나온다.
         write("out/normalized/V002.json", """
-                {"file_id": "V002", "mentions": [%s]}
-                """.formatted(mention("V002:1", "project", "AUTO", "P1", "jev", "")));
+                {"file_id": "V002", "mentions": [%s, %s, %s, %s, %s, %s, %s]}
+                """.formatted(
+                mention("V002:1", "project", "AUTO", "P1", "jev", ""),
+                mention("V002:20", "job", "AUTO", "J05", "jev", ""),
+                mention("V002:30", "job", "AUTO", "J05", "rule", ""),
+                mention("V002:21", "job", "AUTO", "J02", "jev", ""),
+                mention("V002:20", "job_grade", "AUTO", "G3", "rule", ""),
+                mention("V002:20", "skillset", "AUTO", "SS10", "jev", ""),
+                mention("V002:21", "skillset", "HR", "", "jev", "")));
     }
 
     @Test
@@ -81,7 +89,21 @@ class GraphLoadTests {
         assertThat(normalized.fileIds()).containsExactly("V001", "V002");
         assertThat(normalized.decisions()).extracting(Decision::source).containsExactly(
                 FactSource.SOURCE_TEXT, FactSource.JEV, FactSource.JEV, FactSource.HR_CONFIRMED, FactSource.JEV,
-                FactSource.SOURCE_TEXT, FactSource.JEV);
+                FactSource.SOURCE_TEXT, FactSource.JEV,
+                FactSource.JEV, FactSource.SOURCE_TEXT, FactSource.JEV, FactSource.SOURCE_TEXT, FactSource.JEV);
+    }
+
+    @Test
+    void collectsJobsFromBothJobTables() throws IOException {
+        var graphs = new CareerGraphAssembler(StandardCatalog.read(ai.resolve("config/standard.yml")))
+                .assemble(PreprocessedProfile.readAll(ai.resolve("out/preprocessed")),
+                        NormalizedDecisions.readAll(ai.resolve("out/normalized")).decisions());
+
+        var employee = graphs.get(1).employee();
+        assertThat(employee.jobIds()).as("여러 행의 같은 직무는 하나").containsExactly("J02", "J05");
+        assertThat(employee.jobGradeIds()).containsExactly("G3");
+        assertThat(employee.skillsetIds()).as("HR 검토 대기는 넣지 않는다").containsExactly("SS10");
+        assertThat(graphs.get(0).employee().jobIds()).isEmpty();
     }
 
     @Test
@@ -130,6 +152,7 @@ class GraphLoadTests {
                 neo4j.query("MATCH (e:Employee {employeeId: 'V002'}), (s:Skill {skillId: 'S187'}) "
                         + "CREATE (e)-[:HAS_SKILL {origin: 'PROJECT'}]->(s)").run();
                 neo4j.query("MATCH (p:Project {projectId: 'P1'})-[:FOR_CLIENT]->(c) CREATE (p)-[:FOR_CLIENT]->(c)").run();
+                neo4j.query("MATCH (e:Employee {employeeId: 'V002'}) SET e.jobIds = ['J05', 'J07']").run();
 
                 var differences = GraphLoadVerifier.compare(neo4j, GraphLoadVerifier.expected(
                         PreprocessedProfile.readAll(ai.resolve("out/preprocessed")), normalized.decisions(),
@@ -137,13 +160,16 @@ class GraphLoadTests {
                         .stream().filter(c -> !c.matches()).toList();
 
                 assertThat(differences).extracting(GraphLoadVerifier.Comparison::kind)
-                        .containsExactly("HAS_SKILL", "FOR_CLIENT");
+                        .containsExactly("HAS_SKILL", "FOR_CLIENT", "jobIds");
                 // 개수는 같지만 다른 사람에게 연결된 경우
                 assertThat(differences.get(0).expected()).isEqualTo(differences.get(0).actual());
                 assertThat(differences.get(0).missing()).containsExactly("V001|S187|PROJECT");
                 assertThat(differences.get(0).extra()).containsExactly("V002|S187|PROJECT");
                 // 같은 관계가 두 번 들어간 경우
                 assertThat(differences.get(1).actual()).isEqualTo(2);
+                // 직원 속성의 직무가 바뀐 경우
+                assertThat(differences.get(2).missing()).containsExactly("V002|J02");
+                assertThat(differences.get(2).extra()).containsExactly("V002|J07");
             }
         }
     }

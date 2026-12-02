@@ -90,6 +90,20 @@ class CareerGraphTests {
     }
 
     @Test
+    void keepsJobsUniqueAndSorted() {
+        var employee = new Employee("V001", "V001", null,
+                List.of("J05", "J02", "J05"), null, List.of("SS10", "SS03"));
+
+        assertThat(employee.jobIds()).containsExactly("J02", "J05");
+        assertThat(employee.jobGradeIds()).as("null은 빈 목록").isEmpty();
+        assertThat(employee.skillsetIds()).containsExactly("SS03", "SS10");
+        assertThat(EMPLOYEE.jobIds()).as("직무 없이 만든 직원").isEmpty();
+        assertThatThrownBy(() -> new Employee("V001", "V001", null, List.of(" "), List.of(), List.of()))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("jobIds");
+    }
+
+    @Test
     void doesNotChangeWhenInputListChanges() {
         var skills = new ArrayList<>(List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
         var graph = graph(List.of(), skills);

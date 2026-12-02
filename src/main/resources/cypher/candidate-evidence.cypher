@@ -4,6 +4,7 @@ MATCH (employee)
 WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
   AND toString(coalesce(employee.employeeId, employee.id)) = employeeId
 RETURN employeeId,
+       coalesce(employee.skillsetIds, []) AS skillsetIds,
        COLLECT {
            MATCH (employee)-[:HAS_SKILL]->(skill)
            WHERE skill.memberSkillId IS NOT NULL

@@ -19,6 +19,15 @@ import org.springframework.data.neo4j.core.Neo4jClient;
  */
 public final class GraphLoadVerifier {
 
+    /** 정규화 판정의 원문 칸 → 직원 노드 속성. */
+    private static final Map<String, String> EMPLOYEE_PROPERTIES = new LinkedHashMap<>();
+
+    static {
+        EMPLOYEE_PROPERTIES.put("job", "jobIds");
+        EMPLOYEE_PROPERTIES.put("job_grade", "jobGradeIds");
+        EMPLOYEE_PROPERTIES.put("skillset", "skillsetIds");
+    }
+
     private static final Map<String, String> ACTUAL_QUERIES = new LinkedHashMap<>();
 
     static {
@@ -34,6 +43,9 @@ public final class GraphLoadVerifier {
                 + "RETURN a.projectId + '|' + b.clientId AS key");
         ACTUAL_QUERIES.put("WORKED_WITH", "MATCH (a:Employee)-[:WORKED_WITH]->(b:Employee) "
                 + "RETURN a.employeeId + '|' + b.employeeId AS key");
+        // 직무·직무등급·스킬셋은 직원 노드의 목록 속성이다.
+        EMPLOYEE_PROPERTIES.forEach((field, property) -> ACTUAL_QUERIES.put(property,
+                "MATCH (e:Employee) UNWIND coalesce(e." + property + ", []) AS id RETURN e.employeeId + '|' + id AS key"));
     }
 
     /** 종류 하나의 비교 결과. {@code actual}은 중복까지 센 개수다. */
@@ -102,6 +114,8 @@ public final class GraphLoadVerifier {
                     result.get("Skill").add(id);
                     result.get("HAS_SKILL").add(employeeId + "|" + id + "|PROFILE");
                 }
+                case "job", "job_grade", "skillset" ->
+                        result.get(EMPLOYEE_PROPERTIES.get(decision.field())).add(employeeId + "|" + id);
                 default -> {
                     // 역할은 관계 속성, 나머지 칸은 그래프에 넣지 않는다.
                 }
