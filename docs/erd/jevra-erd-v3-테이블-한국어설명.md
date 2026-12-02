@@ -393,6 +393,7 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `id` | 처리 잡 ID | `text` | PK | 비동기 작업 식별자 |
 | `file_id` | 대상 파일 ID | `text` | NOT NULL, FK → `profile_file.id` | 처리 중인 프로필 제출본 |
 | `attempt` | 시도 회차 | `int` | NOT NULL | 최초 1, 재시도 시 2, 3... |
+| `auto_retry_count` | 자동 재시도 횟수 | `int` | NOT NULL, 기본 `0` | 일시 장애 자동 재시도 누적 횟수(API-019·020 `autoRetryCount`) |
 | `status` | AI 처리 상태 | `varchar(20)` | NOT NULL, CHECK | `QUEUED` \| `RUNNING` \| `SUCCEEDED` \| `FAILED` |
 | `graph_sync_status` | 그래프 동기화 상태 | `varchar(20)` | NOT NULL, CHECK | `NOT_REQUESTED` \| `PENDING` \| `RUNNING` \| `SYNCED` \| `FAILED` \| `SUPERSEDED` |
 | `catalog_version` | 표준 사전 버전 | `text` | NOT NULL | 잡 생성 시점의 `standard.yml` 버전 |

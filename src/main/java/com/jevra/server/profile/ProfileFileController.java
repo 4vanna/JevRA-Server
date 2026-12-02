@@ -1,0 +1,64 @@
+package com.jevra.server.profile;
+
+import com.jevra.server.profile.dto.ProfileFileDetailResponse;
+import com.jevra.server.profile.dto.ProfileFileListResponse;
+import com.jevra.server.profile.dto.ProfileFileUploadResponse;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+/** 경력 파일 업로드 및 처리 상태 조회 API (API-017, API-019, API-020). */
+@RestController
+@RequestMapping("/api/v1/profile-files")
+public class ProfileFileController {
+
+    private final ProfileFileService profileFileService;
+
+    public ProfileFileController(ProfileFileService profileFileService) {
+        this.profileFileService = profileFileService;
+    }
+
+    /** API-017: 경력 Markdown(.md) 업로드 (HR 전용, 202 Accepted). */
+    @PostMapping(consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasRole('HR')")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public ProfileFileUploadResponse upload(
+            @RequestPart("file") MultipartFile file,
+            @RequestParam(value = "employeeId", required = false) String employeeId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return profileFileService.uploadMarkdown(file, employeeId, jwt);
+    }
+
+    /** API-019: 경력 파일 목록 조회 (역할별 범위 적용). */
+    @GetMapping
+    public ProfileFileListResponse list(
+            @RequestParam(required = false) String employeeId,
+            @RequestParam(required = false) ProfileFileStatus status,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return profileFileService.listFiles(jwt, employeeId, status, page, size);
+    }
+
+    /** API-020: 경력 파일 단건 상태 조회 (폴링, 역할별 범위 적용). */
+    @GetMapping("/{fileId}")
+    public ProfileFileDetailResponse detail(
+            @PathVariable String fileId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return profileFileService.getFileDetail(jwt, fileId);
+    }
+}
