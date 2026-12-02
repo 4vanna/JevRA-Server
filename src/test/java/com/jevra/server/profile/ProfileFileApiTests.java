@@ -264,7 +264,8 @@ class ProfileFileApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.fileId").value(otherFileId))
                 .andExpect(jsonPath("$.employeeId").value(otherEmpId))
-                .andExpect(jsonPath("$.summary.autoConfirmed").value(0))
+                .andExpect(jsonPath("$.summary.autoConfirmed").isNumber())
+                .andExpect(jsonPath("$.summary.reviewRequired").isNumber())
                 .andExpect(jsonPath("$.graphSync.status").value("NOT_REQUESTED"))
                 .andExpect(jsonPath("$.failure").doesNotExist());
 

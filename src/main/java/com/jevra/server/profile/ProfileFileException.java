@@ -74,6 +74,38 @@ public class ProfileFileException extends RuntimeException {
         );
     }
 
+    public static ProfileFileException activeJobConflict(String fileId, String activeJobId) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (fileId != null) {
+            props.put("fileId", fileId);
+        }
+        if (activeJobId != null) {
+            props.put("activeJobId", activeJobId);
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "CLIENT_JOB_CONFLICT",
+                "이미 진행 중(QUEUED/RUNNING)인 처리 작업이 있어 재처리를 요청할 수 없습니다.",
+                props
+        );
+    }
+
+    public static ProfileFileException reprocessStateConflict(String fileId, ProfileFileStatus currentStatus) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (fileId != null) {
+            props.put("fileId", fileId);
+        }
+        if (currentStatus != null) {
+            props.put("fileStatus", currentStatus.name());
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "CLIENT_JOB_CONFLICT",
+                "실패(FAILED) 상태의 경력 파일만 재처리할 수 있습니다. 현재 상태: " + currentStatus,
+                props
+        );
+    }
+
     public static ProfileFileException duplicateFile(String existingFileId) {
         Map<String, Object> props = new LinkedHashMap<>();
         if (existingFileId != null) {

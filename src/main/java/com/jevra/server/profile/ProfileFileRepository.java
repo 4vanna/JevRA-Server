@@ -481,6 +481,129 @@ public class ProfileFileRepository {
         return count == null ? 0L : count;
     }
 
+    /** 파일 존재 여부 및 소유 구성원 확인용 최소 프로젝션. */
+    public record FileOwnerRef(String fileId, String employeeId) {
+    }
+
+    /** 재처리 요청 시 잠금 조회용 파일 정보. */
+    public record ReprocessableFile(
+            String fileId,
+            String employeeId,
+            ProfileFileInputKind inputKind,
+            String storagePath,
+            String sha256,
+            ProfileFileStatus status
+    ) {
+    }
+
+    public Optional<FileOwnerRef> findFileOwner(String fileId) {
+        return jdbcClient.sql("SELECT id, employee_id FROM profile_file WHERE id = ?")
+                .param(fileId)
+                .query((rs, rowNum) -> new FileOwnerRef(rs.getString("id"), rs.getString("employee_id")))
+                .optional();
+    }
+
+    /** 재처리 동시 요청을 직렬화하기 위해 대상 {@code profile_file} 행을 {@code FOR UPDATE}로 잠근다. */
+    public Optional<ReprocessableFile> lockFileForReprocessing(String fileId) {
+        return jdbcClient.sql("""
+                SELECT id, employee_id, input_kind, storage_path, sha256, status
+                FROM profile_file
+                WHERE id = ?
+                FOR UPDATE
+                """)
+                .param(fileId)
+                .query((rs, rowNum) -> new ReprocessableFile(
+                        rs.getString("id"),
+                        rs.getString("employee_id"),
+                        ProfileFileInputKind.valueOf(rs.getString("input_kind")),
+                        rs.getString("storage_path"),
+                        rs.getString("sha256"),
+                        ProfileFileStatus.valueOf(rs.getString("status"))
+                ))
+                .optional();
+    }
+
+    /** 최신 처리 작업의 상태 및 재시도 가능 여부. */
+    public record LatestJobRetryInfo(
+            String jobId,
+            ProcessingJobStatus status,
+            Boolean failureRetryable
+    ) {
+    }
+
+    /** 파일에 현재 진행 중({@code QUEUED}/{@code RUNNING})인 처리 잡 ID가 있으면 반환한다. */
+    public Optional<String> findActiveJobId(String fileId) {
+        return jdbcClient.sql("""
+                SELECT id
+                FROM processing_job
+                WHERE file_id = ?
+                  AND status IN ('QUEUED', 'RUNNING')
+                ORDER BY attempt DESC
+                LIMIT 1
+                """)
+                .param(fileId)
+                .query(String.class)
+                .optional();
+    }
+
+    /** 파일의 가장 최근 {@code processing_job} 상태와 재시도 가능 여부를 조회한다. */
+    public Optional<LatestJobRetryInfo> findLatestJobRetryInfo(String fileId) {
+        return jdbcClient.sql("""
+                SELECT id, status, failure_retryable
+                FROM processing_job
+                WHERE file_id = ?
+                ORDER BY attempt DESC
+                LIMIT 1
+                """)
+                .param(fileId)
+                .query((rs, rowNum) -> new LatestJobRetryInfo(
+                        rs.getString("id"),
+                        ProcessingJobStatus.valueOf(rs.getString("status")),
+                        rs.getObject("failure_retryable", Boolean.class)
+                ))
+                .optional();
+    }
+
+    public int nextAttempt(String fileId) {
+        Integer next = jdbcClient.sql("""
+                SELECT COALESCE(MAX(attempt), 0) + 1
+                FROM processing_job
+                WHERE file_id = ?
+                """)
+                .param(fileId)
+                .query(Integer.class)
+                .single();
+        return next == null ? 1 : next;
+    }
+
+    /**
+     * 재처리 요청 시 파일 상태를 {@code QUEUED}로 되돌리고 새 {@code processing_job}을 생성한다.
+     *
+     * @return 생성된 잡의 {@code deadline_at}
+     */
+    public Instant requeueFileAndInsertJob(String fileId, String jobId, int attempt) {
+        jdbcClient.sql("""
+                UPDATE profile_file
+                SET status = 'QUEUED'
+                WHERE id = ?
+                """)
+                .param(fileId)
+                .update();
+
+        Timestamp deadlineAt = jdbcClient.sql("""
+                INSERT INTO processing_job (
+                    id, file_id, attempt, auto_retry_count, status,
+                    graph_sync_status, deadline_at
+                )
+                VALUES (?, ?, ?, 0, 'QUEUED', 'NOT_REQUESTED', NOW() + INTERVAL '15 minutes')
+                RETURNING deadline_at
+                """)
+                .params(jobId, fileId, attempt)
+                .query(Timestamp.class)
+                .single();
+        return deadlineAt.toInstant();
+    }
+
     public Optional<ProfileFileDetailResponse> findDetailById(String fileId) {
         return jdbcClient.sql("""
                 SELECT pf.id AS file_id,
@@ -498,7 +621,11 @@ public class ProfileFileRepository {
                        pj.failure_message,
                        pj.failure_retryable,
                        pj.started_at,
-                       pj.finished_at
+                       pj.finished_at,
+                       COALESCE(ds.auto_confirmed, 0) AS auto_confirmed,
+                       COALESCE(ds.review_required, 0) AS review_required,
+                       COALESCE(ds.hr_confirmed, 0) AS hr_confirmed,
+                       COALESCE(ds.excluded, 0) AS excluded
                 FROM profile_file pf
                 LEFT JOIN LATERAL (
                     SELECT id, graph_sync_status, auto_retry_count,
@@ -509,6 +636,17 @@ public class ProfileFileRepository {
                     ORDER BY attempt DESC
                     LIMIT 1
                 ) pj ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT COUNT(*) FILTER (WHERE dl.status = 'AUTO_CONFIRMED') AS auto_confirmed,
+                           COUNT(*) FILTER (WHERE dl.status = 'REVIEW_REQUIRED') AS review_required,
+                           COUNT(*) FILTER (WHERE dl.status = 'HR_CONFIRMED') AS hr_confirmed,
+                           COUNT(*) FILTER (WHERE dl.status = 'EXCLUDED') AS excluded
+                    FROM source_row sr
+                    JOIN decision_log dl
+                      ON dl.source_row_id = sr.id
+                     AND dl.is_latest = TRUE
+                    WHERE sr.file_id = pf.id
+                ) ds ON TRUE
                 WHERE pf.id = ?
                 """)
                 .param(fileId)
@@ -585,8 +723,12 @@ public class ProfileFileRepository {
                 rs.getString("latest_job_id"),
                 rs.getInt("auto_retry_count"),
                 toInstant(rs.getTimestamp("uploaded_at")),
-                // decision_log 테이블은 후속 이슈(#64)에서 생성되므로 현재는 0으로 반환한다.
-                ProfileFileDetailResponse.DecisionSummary.empty(),
+                new ProfileFileDetailResponse.DecisionSummary(
+                        rs.getLong("auto_confirmed"),
+                        rs.getLong("review_required"),
+                        rs.getLong("hr_confirmed"),
+                        rs.getLong("excluded")
+                ),
                 new ProfileFileDetailResponse.GraphSyncInfo(
                         GraphSyncStatus.valueOf(rs.getString("graph_sync_status")),
                         graphUpdatedAt

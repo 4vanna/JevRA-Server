@@ -115,7 +115,8 @@ public class StandardEntityService {
 
     /**
      * API-013: HR 확정 판정({@code decisionId})을 근거로 별칭을 추가한다. 출처는 항상 {@code HR_CONFIRMED}.
-     * {@code decisionId} 실존 검증(422)은 {@code decision_log}가 생기는 #64에서 붙인다.
+     * {@code decisionId}가 {@code decision_log}에 동일 {@code (entity_type, standard_id)}의
+     * {@code HR_CONFIRMED} 판정으로 실존하지 않으면 {@code 422 CLIENT_INVALID_REFERENCE}를 반환한다.
      */
     public CreateAliasResponse createAlias(String rawType, String standardId, CreateAliasRequest request) {
         StandardEntityType type = StandardEntityType.parse(rawType);
@@ -133,6 +134,12 @@ public class StandardEntityService {
 
         CreatedAliasResult created = tx.execute(status -> {
             validator.requireExists(type, standardId);
+            if (!aliasRepository.existsConfirmedDecision(decisionId, type, standardId)) {
+                throw StandardEntityException.unprocessableEntity(
+                        "CLIENT_INVALID_REFERENCE",
+                        "유효한 HR 확정 판정(decisionId)이 아니거나 대상 표준 엔티티와 일치하지 않습니다: " + decisionId
+                );
+            }
             if (aliasRepository.existsActiveLookupKey(type, lookupKey, contextKey)) {
                 throw StandardEntityException.conflict(
                         "ALIAS_ALREADY_EXISTS",

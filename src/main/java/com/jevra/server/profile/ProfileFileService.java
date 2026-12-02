@@ -1,5 +1,6 @@
 package com.jevra.server.profile;
 
+import com.jevra.server.profile.dto.ProcessingJobRetryResponse;
 import com.jevra.server.profile.dto.ProfileFileDetailResponse;
 import com.jevra.server.profile.dto.ProfileFileListItem;
 import com.jevra.server.profile.dto.ProfileFileListResponse;
@@ -233,6 +234,96 @@ public class ProfileFileService {
             throw ProfileFileException.forbidden("해당 구성원의 경력 파일에 접근할 권한이 없습니다.");
         }
         return detail;
+    }
+
+    /**
+     * API-022: 일시적 오류로 실패({@code FAILED})한 경력 파일에 대해 새 {@code processing_job}({@code attempt + 1})을
+     * 생성하고 비동기 재정규화를 시작한다.
+     *
+     * <ul>
+     *   <li>진행 중({@code QUEUED}/{@code PROCESSING}) 또는 이미 완료·검토 대기({@code REVIEW_REQUIRED}/{@code COMPLETED})
+     *       상태이면 {@code 409 CLIENT_JOB_CONFLICT}를 반환한다.</li>
+     *   <li>파일 형식 오류 등 재시도 불가({@code failure_retryable = false})로 실패한 파일은
+     *       {@code 400 REPROCESS_NOT_RETRYABLE}을 반환한다.</li>
+     * </ul>
+     */
+    public ProcessingJobRetryResponse requestReprocessing(String fileId) {
+        ProcessingJobRetryResponse response;
+        try {
+            response = transactionTemplate.execute(status -> {
+                ProfileFileRepository.FileOwnerRef owner = repository.findFileOwner(fileId)
+                        .orElseThrow(() -> ProfileFileException.notFound(fileId));
+                // 업로드·성공 전이와 동일한 잠금 순서(employee -> profile_file)를 유지해 교착을 방지한다.
+                repository.lockEmployee(owner.employeeId());
+
+                ProfileFileRepository.ReprocessableFile file = repository.lockFileForReprocessing(fileId)
+                        .orElseThrow(() -> ProfileFileException.notFound(fileId));
+
+                Optional<String> activeJobId = repository.findActiveJobId(fileId);
+                if (activeJobId.isPresent()) {
+                    throw ProfileFileException.activeJobConflict(fileId, activeJobId.get());
+                }
+                if (file.status() == ProfileFileStatus.QUEUED || file.status() == ProfileFileStatus.PROCESSING) {
+                    throw ProfileFileException.activeJobConflict(fileId, null);
+                }
+                if (file.status() != ProfileFileStatus.FAILED) {
+                    throw ProfileFileException.reprocessStateConflict(fileId, file.status());
+                }
+
+                Optional<ProfileFileRepository.LatestJobRetryInfo> latestJob = repository.findLatestJobRetryInfo(fileId);
+                if (latestJob.isPresent() && Boolean.FALSE.equals(latestJob.get().failureRetryable())) {
+                    throw ProfileFileException.badRequest(
+                            "REPROCESS_NOT_RETRYABLE",
+                            "재시도할 수 없는 오류로 실패한 파일입니다. 원본 Markdown 파일을 수정한 뒤 다시 업로드해 주세요."
+                    );
+                }
+
+                if (file.inputKind() != ProfileFileInputKind.MARKDOWN
+                        || file.storagePath() == null
+                        || file.storagePath().isBlank()) {
+                    throw ProfileFileException.badRequest(
+                            "REPROCESS_NOT_SUPPORTED",
+                            "원본 Markdown 파일이 없어 재처리할 수 없습니다."
+                    );
+                }
+
+                Optional<String> duplicate = repository.findNonFailedDuplicateFileId(
+                        file.employeeId(),
+                        file.sha256()
+                );
+                if (duplicate.isPresent()) {
+                    throw ProfileFileException.duplicateFile(duplicate.get());
+                }
+
+                int nextAttempt = repository.nextAttempt(fileId);
+                String jobId = newId("job");
+                Instant deadlineAt = repository.requeueFileAndInsertJob(fileId, jobId, nextAttempt);
+
+                return new ProcessingJobRetryResponse(
+                        jobId,
+                        file.fileId(),
+                        file.employeeId(),
+                        nextAttempt,
+                        0,
+                        ProcessingJobStatus.QUEUED,
+                        ProfileFileStatus.QUEUED,
+                        GraphSyncStatus.NOT_REQUESTED,
+                        deadlineAt
+                );
+            });
+        } catch (DuplicateKeyException e) {
+            Optional<String> activeJobId = repository.findActiveJobId(fileId);
+            if (activeJobId.isPresent()) {
+                throw ProfileFileException.activeJobConflict(fileId, activeJobId.get());
+            }
+            throw e;
+        }
+
+        if (response == null) {
+            throw new IllegalStateException("재처리 작업 생성 결과가 비어 있습니다.");
+        }
+        normalizationService.enqueueAfterCommit(response.fileId(), response.jobId());
+        return response;
     }
 
     private String resolveUploadEmployeeId(String requestedEmployeeId, Jwt principal) {

@@ -38,6 +38,10 @@ public class StandardEntityException extends RuntimeException {
         return new StandardEntityException(HttpStatus.CONFLICT, code, message);
     }
 
+    public static StandardEntityException unprocessableEntity(String code, String message) {
+        return new StandardEntityException(HttpStatus.UNPROCESSABLE_CONTENT, code, message);
+    }
+
     public static StandardEntityException serviceUnavailable(String code, String message) {
         return new StandardEntityException(HttpStatus.SERVICE_UNAVAILABLE, code, message);
     }

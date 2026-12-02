@@ -28,6 +28,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
@@ -95,6 +96,9 @@ class AiStandardsRefreshIntegrationTests {
     MockMvc mockMvc;
 
     @Autowired
+    JdbcTemplate jdbcTemplate;
+
+    @Autowired
     AccessTokenIssuer accessTokenIssuer;
 
     private String hrBearer() {
@@ -106,6 +110,7 @@ class AiStandardsRefreshIntegrationTests {
     void 표준_등록과_별칭_변경_시_AI_refresh를_HTTP_1_1로_호출하고_실패해도_저장은_차단하지_않는다() throws Exception {
         String token = hrBearer();
         String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String decisionId = seedConfirmedDecision("DEC-REF-" + suffix, "CLIENT", "C01");
 
         // 1) 표준 신규 등록 -> AI refresh 호출
         mockMvc.perform(post("/api/v1/standard-entities")
@@ -124,8 +129,8 @@ class AiStandardsRefreshIntegrationTests {
                         .header(HttpHeaders.AUTHORIZATION, token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                { "aliasText": "갱신별칭-%s", "decisionId": "DEC-%s" }
-                                """.formatted(suffix, suffix)))
+                                { "aliasText": "갱신별칭-%s", "decisionId": "%s" }
+                                """.formatted(suffix, decisionId)))
                 .andExpect(status().isCreated())
                 .andReturn();
         String aliasId = JsonPath.read(aliasCreated.getResponse().getContentAsString(), "$.aliasId");
@@ -151,20 +156,61 @@ class AiStandardsRefreshIntegrationTests {
     void AI가_느려도_HR_응답은_AI_갱신을_기다리지_않는다() throws Exception {
         DELAY_MILLIS.set(3_000);
         String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String decisionId = seedConfirmedDecision("DEC-SLOW-" + suffix, "CLIENT", "C01");
 
         long started = System.nanoTime();
         mockMvc.perform(post("/api/v1/standard-entities/CLIENT/C01/aliases")
                         .header(HttpHeaders.AUTHORIZATION, hrBearer())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                { "aliasText": "느린AI별칭-%s", "decisionId": "DEC-%s" }
-                                """.formatted(suffix, suffix)))
+                                { "aliasText": "느린AI별칭-%s", "decisionId": "%s" }
+                                """.formatted(suffix, decisionId)))
                 .andExpect(status().isCreated());
         long elapsedMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
 
         assertThat(elapsedMillis).isLessThan(2_000);
         assertThat(RECEIVED_PATHS).isEmpty();          // 응답 시점에는 AI가 아직 처리 중
         awaitReceived(1);                               // 통지는 뒤에서 결국 나간다
+    }
+
+    private String seedConfirmedDecision(String decisionId, String entityType, String standardId) {
+        String key = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String empId = "EMP_REF_" + key;
+        String fileId = "file-ref-" + key;
+        String jobId = "job-ref-" + key;
+        String rowId = fileId + ":1";
+
+        jdbcTemplate.update("""
+                INSERT INTO users (email, password_hash, name, role)
+                VALUES ('hr-refresh-seed@sk.com', 'hash', 'HR Refresh Seed', 'HR')
+                ON CONFLICT (email) DO NOTHING
+                """);
+        Long actorUserId = jdbcTemplate.queryForObject(
+                "SELECT id FROM users WHERE email = 'hr-refresh-seed@sk.com'",
+                Long.class
+        );
+
+        jdbcTemplate.update("INSERT INTO employee (id, display_name) VALUES (?, ?)", empId, empId);
+        jdbcTemplate.update("""
+                INSERT INTO profile_file (id, employee_id, input_kind, file_name, storage_path, sha256, version, status, is_active, uploaded_by)
+                VALUES (?, ?, 'MARKDOWN', 'seed.md', ?, ?, 1, 'REVIEW_REQUIRED', FALSE, ?)
+                """, fileId, empId, "profiles/" + empId + "/" + fileId + ".md", key + key + key + key + "0000000000000000", actorUserId);
+        jdbcTemplate.update("""
+                INSERT INTO processing_job (id, file_id, attempt, status, graph_sync_status, deadline_at)
+                VALUES (?, ?, 1, 'SUCCEEDED', 'NOT_REQUESTED', NOW() + INTERVAL '15 minutes')
+                """, jobId, fileId);
+        jdbcTemplate.update("""
+                INSERT INTO source_row (id, file_id, employee_id, line, section, cells)
+                VALUES (?, ?, ?, 1, 'project', '{}'::jsonb)
+                """, rowId, fileId, empId);
+        jdbcTemplate.update("""
+                INSERT INTO decision_log (
+                    id, job_id, source_row_id, mention_id, source_field, fragment_index,
+                    raw_text, entity_type, standard_id, status, method, actor_user_id, is_latest
+                )
+                VALUES (?, ?, ?, ?, 'client', 0, 'seed-client', ?, ?, 'HR_CONFIRMED', 'HR', ?, TRUE)
+                """, decisionId, jobId, rowId, rowId + ":client:0", entityType, standardId, actorUserId);
+        return decisionId;
     }
 
     /** 통지는 별도 스레드에서 나가므로 AI(가짜 서버)가 받을 때까지 기다린다. */
