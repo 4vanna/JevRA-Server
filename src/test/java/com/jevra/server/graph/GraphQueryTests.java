@@ -232,8 +232,8 @@ class GraphQueryTests {
                 {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
                 .andExpect(jsonPath("$.results[0].careerYears", is(10.0)))
                 .andExpect(jsonPath("$.results[0].availableFrom", nullValue()))
-                // 랭킹 명세의 jobId는 하나뿐이라 형식이 정해질 때까지 비운다.
-                .andExpect(jsonPath("$.results[0].jobId", nullValue()))
+                .andExpect(jsonPath("$.results[0].jobIds", is(List.of("J05"))))
+                .andExpect(jsonPath("$.results[0].jobId").doesNotExist())
                 .andExpect(jsonPath("$.results[0].skillsetIds", is(List.of("SS10", "SS13"))))
                 .andExpect(jsonPath("$.results[0].memberSkillIds", is(List.of("MS132"))))
                 .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002", "P1003"))))

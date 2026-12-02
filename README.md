@@ -182,7 +182,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `available_staff`, `short_term_support`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
 - 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
-- 직원 결과에는 후보 랭킹 근거(`skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`과, 랭킹 명세가 하나만 받는 `jobId`는 `null`입니다.
+- 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
 - `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
 - 직무·직무등급·스킬셋은 직원 노드의 속성(`jobIds`, `jobGradeIds`, `skillsetIds`)으로 적재되어 검색 조건으로 쓸 수 있습니다. 노드가 아니라서 그래프 화면에는 보이지 않습니다.

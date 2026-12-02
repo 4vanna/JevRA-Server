@@ -122,6 +122,9 @@ class ChatSearchTests {
         assertThat(rankSent("$.candidates[*].employeeId")).isEqualTo(List.of("V001", "V002"));
         assertThat(rankSent("$.candidates[0].careerYears")).isEqualTo(10.0);
         assertThat(rankSent("$.candidates[0].availableFrom")).isNull();
+        // 직무는 여러 개라 목록으로 보낸다 (JevRA-AI#112)
+        assertThat(rankSent("$.candidates[0].jobIds")).isEqualTo(List.of("J02", "J05"));
+        assertThat(rankSent("$.candidates[0].skillsetIds")).isEqualTo(List.of("SS10"));
         assertThat(rankSent("$.candidates[0].projects[0].projectId")).isEqualTo("P0001");
         assertThat(rankSent("$.candidates[0].projects[0].skillIds")).isEqualTo(List.of("S001"));
         assertThat(rankSent("$.candidates[0].projects[0].start")).isEqualTo("2026-01");
@@ -214,8 +217,8 @@ class ChatSearchTests {
                 List.of(new Client("C02", "SK텔레콤", "SK그룹")));
         var participation = new Participation(project, employeeId + ":1", List.of("R14"), List.of("S001"),
                 LocalDate.of(2026, 1, 1), LocalDate.of(2026, 2, 1), false, null, FactSource.JEV, 0.9);
-        sync.sync(new CareerGraph(new Employee(employeeId, name, 10.0), List.of(participation), List.of()),
-                LocalDate.of(2026, 11, 30));
+        var employee = new Employee(employeeId, name, 10.0, List.of("J05", "J02"), List.of("G3"), List.of("SS10"));
+        sync.sync(new CareerGraph(employee, List.of(participation), List.of()), LocalDate.of(2026, 11, 30));
     }
 
     private ResultActions ask(String question) throws Exception {

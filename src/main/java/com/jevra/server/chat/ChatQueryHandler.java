@@ -151,7 +151,7 @@ public class ChatQueryHandler {
                 text(row.get("employeeId")),
                 row.get("careerYears") instanceof Number years ? years.doubleValue() : null,
                 text(row.get("availableFrom")),
-                text(row.get("jobId")),
+                texts(row.get("jobIds")),
                 texts(row.get("skillsetIds")),
                 texts(row.get("memberSkillIds")),
                 objects(row.get("projects")).stream().map(project -> new Project(text(project.get("projectId")),
