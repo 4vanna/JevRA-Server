@@ -65,6 +65,14 @@ spec:
             # 경력 파일 원본 저장소. 버킷은 s3-config 의 S3_BUCKET.
             - name: STORAGE_TYPE
               value: s3
+            # AI 가 표준 목록을 가져갈 때(/internal/api/v1/standards/export) 쓰는 공유 토큰.
+            # AI 도 ai-secret 전체를 읽으므로 같은 값을 쓴다. 키가 없어도 Pod 는 뜨고 내보내기만 503.
+            - name: BE_STANDARDS_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: ai-secret
+                  key: BE_STANDARDS_TOKEN
+                  optional: true
           ports:
             - containerPort: 8080
           resources:
