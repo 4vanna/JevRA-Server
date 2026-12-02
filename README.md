@@ -70,6 +70,7 @@ JWT_SECRET=local-dev-secret-key-at-least-32-bytes \
 
 가상 프로필 200명(V001~V200)을 PostgreSQL `employee`에 넣습니다. 경력 MD 업로드, HR 사용자 관리, 팀장 조회 범위가 이 명단을 씁니다.
 AI 전처리 결과(`JevRA-AI/out/preprocessed`)의 구성원 ID만 넣고, 이미 있는 직원은 건드리지 않습니다. 직무·스킬셋 등 경력 데이터는 넣지 않습니다.
+`JevRA-AI/out/`은 `.gitignore` 대상이므로 새로 clone한 환경이면 먼저 `JevRA-AI`에서 `python src/preprocess/run.py data/generated/*.md --out out`을 실행해 전처리 결과를 생성하세요.
 `employee` 테이블은 Flyway가 만들므로 서버를 한 번 띄운 DB에서 실행합니다.
 
 ```bash

@@ -51,7 +51,7 @@ tasks.register('loadGraph', JavaExec) {
 
 // 직원 명단(구성원 ID)을 PostgreSQL employee에 적재한다. 이미 있는 직원은 건드리지 않는다 (#94).
 tasks.register('loadEmployees', JavaExec) {
-	group = 'graph'
+	group = 'data'
 	classpath = sourceSets.main.runtimeClasspath
 	mainClass = 'com.jevra.server.employee.load.EmployeeRosterLoadApplication'
 }
