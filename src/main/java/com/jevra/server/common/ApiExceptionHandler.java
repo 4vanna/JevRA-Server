@@ -3,6 +3,7 @@ package com.jevra.server.common;
 import com.jevra.server.auth.AuthException;
 import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.repository.GraphUnavailableException;
+import com.jevra.server.review.ReviewException;
 import com.jevra.server.standard.StandardEntityException;
 import com.jevra.server.user.admin.UserAdminException;
 import java.util.Map;
@@ -37,6 +38,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ProfileFileException.class)
     public ProblemDetail handleProfileFile(ProfileFileException e) {
+        return problem(e.getStatus(), e.getCode(), e.getMessage(), e.getProperties());
+    }
+
+    @ExceptionHandler(ReviewException.class)
+    public ProblemDetail handleReview(ReviewException e) {
         return problem(e.getStatus(), e.getCode(), e.getMessage(), e.getProperties());
     }
 
