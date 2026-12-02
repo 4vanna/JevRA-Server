@@ -1,0 +1,44 @@
+package com.jevra.server.standard;
+
+import org.springframework.http.HttpStatus;
+
+/** 표준 마스터·별칭·내보내기 도메인 예외. {@link com.jevra.server.common.ApiExceptionHandler}가 ProblemDetail로 변환한다. */
+public class StandardEntityException extends RuntimeException {
+
+    private final HttpStatus status;
+    private final String code;
+
+    public StandardEntityException(HttpStatus status, String code, String message) {
+        super(message);
+        this.status = status;
+        this.code = code;
+    }
+
+    public HttpStatus getStatus() {
+        return status;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public static StandardEntityException badRequest(String code, String message) {
+        return new StandardEntityException(HttpStatus.BAD_REQUEST, code, message);
+    }
+
+    public static StandardEntityException unauthorized(String code, String message) {
+        return new StandardEntityException(HttpStatus.UNAUTHORIZED, code, message);
+    }
+
+    public static StandardEntityException notFound(String code, String message) {
+        return new StandardEntityException(HttpStatus.NOT_FOUND, code, message);
+    }
+
+    public static StandardEntityException conflict(String code, String message) {
+        return new StandardEntityException(HttpStatus.CONFLICT, code, message);
+    }
+
+    public static StandardEntityException serviceUnavailable(String code, String message) {
+        return new StandardEntityException(HttpStatus.SERVICE_UNAVAILABLE, code, message);
+    }
+}

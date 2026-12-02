@@ -2,6 +2,7 @@ package com.jevra.server.common;
 
 import com.jevra.server.auth.AuthException;
 import com.jevra.server.repository.GraphUnavailableException;
+import com.jevra.server.standard.StandardEntityException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -14,6 +15,15 @@ public class ApiExceptionHandler {
     @ExceptionHandler(AuthException.class)
     public ProblemDetail handleAuth(AuthException e) {
         return ProblemDetail.forStatusAndDetail(e.getStatus(), e.getMessage());
+    }
+
+    @ExceptionHandler(StandardEntityException.class)
+    public ProblemDetail handleStandardEntity(StandardEntityException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(e.getStatus(), e.getMessage());
+        if (e.getCode() != null && !e.getCode().isBlank()) {
+            problem.setProperty("code", e.getCode());
+        }
+        return problem;
     }
 
     @ExceptionHandler(GraphUnavailableException.class)

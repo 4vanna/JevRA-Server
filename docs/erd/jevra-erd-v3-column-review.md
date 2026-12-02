@@ -413,6 +413,7 @@
 | `cluster_id` | `text` | NULL, FK → `review_cluster.id` | HR 묶음 검토에서 승격된 경우 참조 |
 | `is_active` | `boolean` | NOT NULL, default `true` | 현재 사용 중인 별칭 여부 |
 | `deactivated_at` | `timestamptz` | NULL | 비활성화(철회) 시각 |
+| `created_at` | `timestamptz` | NOT NULL, default `now()` | 등록 시각 (별칭 목록 정렬) |
 - **인덱스 제약:** `uq_entity_alias_active`: `UNIQUE (entity_type, lookup_key, context_key) WHERE is_active = true`
 
 ---
