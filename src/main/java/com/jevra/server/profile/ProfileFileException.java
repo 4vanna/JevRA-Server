@@ -126,4 +126,38 @@ public class ProfileFileException extends RuntimeException {
     public static ProfileFileException unsupportedMediaType(String message) {
         return new ProfileFileException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "UNSUPPORTED_MEDIA_TYPE", message);
     }
+
+    public static ProfileFileException submissionNotFound(String submissionId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "SUBMISSION_NOT_FOUND",
+                "경력 제출 건을 찾을 수 없습니다: " + submissionId
+        );
+    }
+
+    public static ProfileFileException submissionAlreadyPending(String existingSubmissionId) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (existingSubmissionId != null) {
+            props.put("existingSubmissionId", existingSubmissionId);
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "SUBMISSION_ALREADY_PENDING",
+                "이미 팀장 검토 대기 중인 경력 제출 건이 있습니다.",
+                props
+        );
+    }
+
+    public static ProfileFileException submissionIdenticalToApproved(String existingFileId) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (existingFileId != null) {
+            props.put("existingFileId", existingFileId);
+        }
+        return new ProfileFileException(
+                HttpStatus.CONFLICT,
+                "SUBMISSION_IDENTICAL_TO_APPROVED",
+                "기존에 등록된 경력 파일과 내용이 동일하여 제출할 수 없습니다.",
+                props
+        );
+    }
 }

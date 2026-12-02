@@ -88,6 +88,34 @@ public class ProfileFileRepository {
                 .optional();
     }
 
+    /** API-053·058: 구성원의 현재 활성(승인) 경력 파일 원본 조회 참조. */
+    public record ActiveFileMarkdownRef(
+            String fileId,
+            String storagePath,
+            String sha256,
+            Instant uploadedAt
+    ) {
+    }
+
+    /** 구성원의 현재 활성({@code is_active = true}) 경력 파일 메타정보를 조회한다. */
+    public Optional<ActiveFileMarkdownRef> findActiveFileForMarkdown(String employeeId) {
+        return jdbcClient.sql("""
+                SELECT id, storage_path, sha256, uploaded_at
+                FROM profile_file
+                WHERE employee_id = ?
+                  AND is_active = TRUE
+                LIMIT 1
+                """)
+                .param(employeeId)
+                .query((rs, rowNum) -> new ActiveFileMarkdownRef(
+                        rs.getString("id"),
+                        rs.getString("storage_path"),
+                        rs.getString("sha256"),
+                        toInstant(rs.getTimestamp("uploaded_at"))
+                ))
+                .optional();
+    }
+
     public int nextVersion(String employeeId) {
         Integer next = jdbcClient.sql("""
                 SELECT COALESCE(MAX(version), 0) + 1
