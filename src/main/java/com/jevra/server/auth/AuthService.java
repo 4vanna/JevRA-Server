@@ -111,6 +111,10 @@ public class AuthService {
         if (user.passwordHash() == null || !passwordEncoder.matches(request.password(), user.passwordHash())) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
         }
+        // HR이 삭제한 계정은 로그인할 수 없다. 계정 존재 여부를 드러내지 않도록 같은 메시지를 쓴다.
+        if (!userRepository.isActive(user.id())) {
+            throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
+        }
         return issueTokens(user);
     }
 
@@ -145,7 +149,9 @@ public class AuthService {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH);
         }
 
+        // 역할·구성원 ID는 DB에서 다시 읽으므로 HR이 바꾼 역할이 새 Access 토큰에 반영된다.
         User user = userRepository.findById(stored.userId())
+                .filter(found -> userRepository.isActive(found.id()))
                 .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH));
         return issueTokens(user);
     }
@@ -180,7 +186,7 @@ public class AuthService {
                 "Bearer",
                 properties.accessTokenTtl().toSeconds(),
                 refreshToken,
-                UserResponse.from(user));
+                UserResponse.from(user, userRepository.findCurrentTeam(user.employeeId()).orElse(null)));
     }
 
     private static String normalize(String email) {

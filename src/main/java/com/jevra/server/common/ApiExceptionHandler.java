@@ -4,6 +4,7 @@ import com.jevra.server.auth.AuthException;
 import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.repository.GraphUnavailableException;
 import com.jevra.server.standard.StandardEntityException;
+import com.jevra.server.user.admin.UserAdminException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -26,6 +27,11 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(StandardEntityException.class)
     public ProblemDetail handleStandardEntity(StandardEntityException e) {
+        return problem(e.getStatus(), e.getCode(), e.getMessage(), Map.of());
+    }
+
+    @ExceptionHandler(UserAdminException.class)
+    public ProblemDetail handleUserAdmin(UserAdminException e) {
         return problem(e.getStatus(), e.getCode(), e.getMessage(), Map.of());
     }
 
