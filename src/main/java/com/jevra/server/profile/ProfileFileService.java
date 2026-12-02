@@ -120,7 +120,7 @@ public class ProfileFileService {
         validateEmployeeId(employeeId);
         validateMarkdownContent(content);
 
-        String sha256 = sha256Hex(content);
+        String sha256 = markdownContentSha256(content);
 
         // S3 저장 전 사전 중복 확인 (불필요한 스토리지 쓰기 방지)
         Optional<String> existingBeforeSave = repository.findNonFailedDuplicateFileId(employeeId, sha256);
@@ -417,6 +417,19 @@ public class ProfileFileService {
         if (decoded.toString().isBlank()) {
             throw ProfileFileException.badRequest("CLIENT_VALIDATION_ERROR", "파일 내용이 비어 있습니다.");
         }
+    }
+
+    /**
+     * 중복 확인용 내용 해시. 줄바꿈(CRLF·CR)을 LF로 맞춘 UTF-8 바이트의 SHA-256이다.
+     *
+     * <p>팀원 제출(API-054)과 같은 기준이라, 윈도우 줄바꿈으로 올린 파일과 같은 내용을 다시 제출해도
+     * 같은 내용으로 막힌다. 저장하는 원본 바이트는 바꾸지 않는다.
+     * 호출 전에 {@link #validateMarkdownContent(byte[])}로 UTF-8 검증을 마쳐야 한다.
+     */
+    static String markdownContentSha256(byte[] content) {
+        String text = new String(content, StandardCharsets.UTF_8);
+        String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
+        return sha256Hex(normalized.getBytes(StandardCharsets.UTF_8));
     }
 
     private static String sha256Hex(byte[] content) {
