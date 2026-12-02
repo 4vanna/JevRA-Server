@@ -62,6 +62,9 @@ class ProfileSubmissionApiTests {
     @Autowired
     ObjectMapper objectMapper;
 
+    @Autowired
+    ProfileFileService profileFileService;
+
     @Test
     void 최신_MD_조회_우선순위_NONE_APPROVED_SUBMISSION과_미연결계정_400을_검증한다() throws Exception {
         // employeeId가 없는 계정은 API-053~056 모두 400 USER_EMPLOYEE_NOT_LINKED
@@ -427,6 +430,40 @@ class ProfileSubmissionApiTests {
                 VALUES (?, ?, ?, ?, ?, 'APPROVED_TO_HR', '아키텍처 리딩 역량 우수', ?, NOW(), ?)
                 """, subId, employeeId, employeeUserId, md, sha256(md), reviewerUserId, fileId);
         return subId;
+    }
+
+    @Test
+    void HR이_CRLF로_올린_파일과_같은_내용을_LF로_제출하거나_다시_올리면_409로_막는다() throws Exception {
+        String empId = uniqueEmpId("SUB_CRLF_");
+        User employee = createUser(Role.EMPLOYEE, empId, "줄바꿈");
+        User hr = createUser(Role.HR, null, "인사담당");
+        String lfMarkdown = "# 윈도우 줄바꿈 경력 " + empId + "\n프로젝트 A\n";
+        byte[] crlfBytes = lfMarkdown.replace("\n", "\r\n").getBytes(StandardCharsets.UTF_8);
+
+        // HR 직접 업로드(API-017 경로)로 CRLF 원본 등록
+        String uploadedFileId = profileFileService
+                .registerMarkdownFile(empId, "profile.md", crlfBytes, hr.id())
+                .fileId();
+
+        // 저장 원본은 CRLF 그대로 둔다
+        String storagePath = jdbcTemplate.queryForObject(
+                "SELECT storage_path FROM profile_file WHERE id = ?", String.class, uploadedFileId);
+        assertThat(storage.load(storagePath)).isEqualTo(crlfBytes);
+
+        // 팀원이 같은 내용을 LF로 제출 -> 409
+        mockMvc.perform(post("/api/v1/profile-submissions")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(employee))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(jsonBody(lfMarkdown)))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("SUBMISSION_IDENTICAL_TO_APPROVED"))
+                .andExpect(jsonPath("$.existingFileId").value(uploadedFileId));
+
+        // HR이 같은 내용을 LF로 다시 올려도 중복 -> 409
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> profileFileService.registerMarkdownFile(
+                        empId, "profile.md", lfMarkdown.getBytes(StandardCharsets.UTF_8), hr.id()))
+                .isInstanceOf(ProfileFileException.class)
+                .hasFieldOrPropertyWithValue("code", "CLIENT_DUPLICATE_FILE");
     }
 
     private String seedProfileFile(
