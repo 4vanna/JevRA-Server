@@ -267,6 +267,7 @@ Table processing_job {
   id text [pk]
   file_id text [not null]
   attempt int [not null]
+  auto_retry_count int [not null, default: 0, note: '자동 재시도 횟수 (API-019·020 autoRetryCount)']
   status varchar(20) [not null, note: 'CHECK: QUEUED|RUNNING|SUCCEEDED|FAILED']
   graph_sync_status varchar(20) [not null, note: 'CHECK: NOT_REQUESTED|PENDING|RUNNING|SYNCED|FAILED|SUPERSEDED']
   catalog_version text [null, note: 'standard.yml 버전. MVP는 비움(2026-11-25 결정), AI 응답에 버전이 오면 채움']
