@@ -21,7 +21,7 @@ public record AiRankRequest(
             String employeeId,
             Double careerYears,
             String availableFrom,
-            String jobId,
+            List<String> jobIds,
             List<String> skillsetIds,
             List<String> memberSkillIds,
             List<Project> projects

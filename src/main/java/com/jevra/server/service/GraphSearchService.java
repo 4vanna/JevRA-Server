@@ -112,8 +112,8 @@ public class GraphSearchService {
             var found = evidence.getOrDefault(employee.get("employeeId"), Map.of());
             var candidate = new LinkedHashMap<>(employee);
             candidate.put("availableFrom", null);
-            // 랭킹 명세는 직무를 하나(jobId)만 받는데 직원은 직무가 여러 개라, 형식이 정해질 때까지 비운다. (#76)
-            candidate.put("jobId", null);
+            // 직원은 직무가 여러 개라 목록으로 보낸다 (JevRA-AI#112).
+            candidate.put("jobIds", found.getOrDefault("jobIds", List.of()));
             candidate.put("skillsetIds", found.getOrDefault("skillsetIds", List.of()));
             candidate.put("memberSkillIds", found.getOrDefault("memberSkillIds", List.of()));
             candidate.put("projects", found.getOrDefault("projects", List.of()));

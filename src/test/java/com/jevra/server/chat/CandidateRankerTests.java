@@ -92,7 +92,7 @@ class CandidateRankerTests {
 
     private List<Ranked> rank(String intent, String... employeeIds) {
         return ranker.rank("자바 개발자", LocalDate.of(2026, 11, 30), Map.of("intent", intent),
-                List.of(employeeIds).stream().map(id -> new Candidate(id, 9.0, null, null, List.of(), List.of("MS132"),
+                List.of(employeeIds).stream().map(id -> new Candidate(id, 9.0, null, List.of(), List.of(), List.of("MS132"),
                         List.of(new Project("P0001", List.of("R05"), List.of("S001"), "2024-01", "2024-12")))).toList());
     }
 }
