@@ -1,6 +1,7 @@
 package com.jevra.server.config;
 
 import com.jevra.server.auth.AuthProperties;
+import com.jevra.server.standard.StandardProperties;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import com.nimbusds.jose.proc.SecurityContext;
 import java.nio.charset.StandardCharsets;
@@ -10,6 +11,7 @@ import javax.crypto.spec.SecretKeySpec;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -33,7 +35,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 // API별 역할 제한(@PreAuthorize)을 사용할 수 있게 한다.
 @EnableMethodSecurity
-@EnableConfigurationProperties({AuthProperties.class, CorsProperties.class})
+@EnableConfigurationProperties({AuthProperties.class, CorsProperties.class, StandardProperties.class})
 public class SecurityConfig {
 
     /** 토큰 없이 호출할 수 있는 경로. /error는 Spring 기본 오류 응답이 401로 바뀌지 않도록 열어 둔다. */
@@ -46,7 +48,25 @@ public class SecurityConfig {
             "/api/v1/auth/logout",
     };
 
+    /**
+     * AI 등 내부 서비스 전용 경로({@code /internal/**}).
+     * JWT 대신 공유 정적 Bearer 토큰을 사용하므로 JWT 리소스 서버 필터를 거치지 않도록 체인을 분리한다.
+     */
     @Bean
+    @Order(1)
+    public SecurityFilterChain internalSecurityFilterChain(HttpSecurity http) throws Exception {
+        http
+                .securityMatcher("/internal/**")
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .formLogin(form -> form.disable())
+                .httpBasic(basic -> basic.disable())
+                .authorizeHttpRequests(auth -> auth.anyRequest().permitAll());
+        return http.build();
+    }
+
+    @Bean
+    @Order(2)
     public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
         http
                 // 쿠키 세션을 쓰지 않고 Authorization 헤더의 토큰만 쓰므로 CSRF 보호가 필요 없다.

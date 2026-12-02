@@ -496,6 +496,9 @@ JWT 액세스 토큰 만료 시 재발급하기 위한 리프레시 토큰 저�
 | `cluster_id` | 원본 검토 그룹 ID | `text` | NULL, FK → `review_cluster.id` | 묶음 검토로 생성된 경우 연결 |
 | `is_active` | 활성 여부 | `boolean` | NOT NULL, 기본 `true` | 활성 별칭 중 `(entity_type, lookup_key, context_key)` 유일 |
 | `deactivated_at` | 비활성화 일시 | `timestamptz` | NULL | 정정·철회로 별칭을 내린 시각 |
+| `created_at` | 등록 일시 | `timestamptz` | NOT NULL, 기본 `now()` | 별칭 등록 시각 (목록 정렬) |
+
+> 별칭·표준이 바뀔 때마다 단일 행 메타 테이블 `standard_catalog_meta.catalog_version`을 올립니다 (API-011·013·014 응답 `catalogVersion`, AI 내보내기 API-049 `version`). 업무 데이터가 아닌 운영 메타라 위 38개 목록에는 넣지 않았습니다.
 
 ---
 
