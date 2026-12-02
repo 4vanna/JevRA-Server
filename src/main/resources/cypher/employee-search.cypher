@@ -3,6 +3,7 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
   AND coalesce(employee.employeeId, employee.id) IS NOT NULL
   AND ($minCareerYears IS NULL
        OR coalesce(employee.careerYears, employee.totalYears, employee.profileCareerTotalYears, 0) >= $minCareerYears)
+  // AI는 같은 기술을 skillIds(프로젝트 기술)와 memberSkillIds(보유기술)에 함께 넣는다. 둘 중 하나만 있어도 그 기술이 있는 것이다.
   AND (
       size($skillIds) = 0
       OR ($skillMatch = 'all' AND all(skillId IN $skillIds WHERE
@@ -13,8 +14,18 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
           OR EXISTS {
               MATCH (employee)-[participation:PARTICIPATED_IN]->()
               WHERE skillId IN coalesce(participation.skillIds, [])
+          }
+          OR EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(memberSkill)
+              WHERE toString(coalesce(memberSkill.memberSkillId, memberSkill.id)) IN $memberSkillIds
+                // 기술이 여러 개면 이름이 같은 보유기술만 그 기술로 본다. (AI처럼 이름 끝 Framework는 뗀다)
+                AND (size($skillIds) = 1 OR EXISTS {
+                    MATCH (projectSkill:Skill {skillId: skillId})
+                    WHERE replace(replace(replace(toLower(projectSkill.name), ' ', ''), 'frameworks', ''), 'framework', '')
+                        = replace(replace(replace(toLower(memberSkill.name), ' ', ''), 'frameworks', ''), 'framework', '')
+                })
           }))
-      OR ($skillMatch = 'any' AND any(skillId IN $skillIds WHERE
+      OR ($skillMatch = 'any' AND (any(skillId IN $skillIds WHERE
           EXISTS {
               MATCH (employee)-[:HAS_SKILL]->(skill)
               WHERE toString(coalesce(skill.skillId, skill.id)) = skillId
@@ -22,10 +33,16 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
           OR EXISTS {
               MATCH (employee)-[participation:PARTICIPATED_IN]->()
               WHERE skillId IN coalesce(participation.skillIds, [])
+          })
+          OR EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(memberSkill)
+              WHERE toString(coalesce(memberSkill.memberSkillId, memberSkill.id)) IN $memberSkillIds
           }))
   )
+  // 보유기술만 물은 경우
   AND (
-      size($memberSkillIds) = 0
+      size($skillIds) > 0
+      OR size($memberSkillIds) = 0
       OR ($skillMatch = 'all' AND all(memberSkillId IN $memberSkillIds WHERE EXISTS {
           MATCH (employee)-[:HAS_SKILL]->(skill)
           WHERE toString(coalesce(skill.memberSkillId, skill.id)) = memberSkillId
@@ -35,6 +52,16 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
           WHERE toString(coalesce(skill.memberSkillId, skill.id)) = memberSkillId
       }))
   )
+  // 실제 이름이 적재되기 전까지 이름에는 구성원 ID가 들어 있다.
+  AND ($employeeName IS NULL
+       OR employee.name = $employeeName
+       OR toString(coalesce(employee.employeeId, employee.id)) = $employeeName)
+  // 투입 일정이 없어 참여 기록으로 추정한다. 그 달에도 참여 중이면 투입할 수 없다고 본다.
+  AND ($availableBy IS NULL OR NOT EXISTS {
+      MATCH (employee)-[participation:PARTICIPATED_IN]->()
+      WHERE (participation.startDate IS NULL OR substring(toString(participation.startDate), 0, 7) <= $availableBy)
+        AND (participation.ongoing OR substring(toString(participation.endDate), 0, 7) >= $availableBy)
+  })
   AND all(certificationId IN $certificationIds
           WHERE certificationId IN coalesce(employee.certificationIds, []))
   AND all(jobId IN $jobIds WHERE jobId IN coalesce(employee.jobIds, []))
@@ -43,7 +70,7 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
   AND all(teamId IN $teamIds WHERE teamId IN coalesce(employee.teamIds, []))
   AND (
       (size($roleIds) = 0 AND size($domainIds) = 0 AND size($clientIds) = 0
-       AND size($projectIds) = 0 AND $periodFrom IS NULL AND $periodTo IS NULL)
+       AND size($projectIds) = 0 AND $periodFrom IS NULL AND $periodTo IS NULL AND $endedBefore IS NULL)
       OR EXISTS {
           MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
           WHERE (project:Project OR project:DemoProject OR project:SampleProject)
@@ -64,6 +91,10 @@ WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
                  OR substring(toString(participation.endDate), 0, 7) >= $periodFrom)
             AND ($periodTo IS NULL
                  OR substring(toString(participation.startDate), 0, 7) <= $periodTo)
+            // 끝난 프로젝트: 종료일이 지난 참여만 본다. 종료일을 모르면 끝났는지 알 수 없어 제외한다.
+            AND ($endedBefore IS NULL
+                 OR (NOT coalesce(participation.ongoing, false)
+                     AND substring(toString(participation.endDate), 0, 10) < $endedBefore))
             AND (size($clientIds) = 0 OR EXISTS {
                 MATCH (project)-[:FOR_CLIENT]->(client)
                 WHERE toString(coalesce(client.clientId, client.companyId, client.id)) IN $clientIds

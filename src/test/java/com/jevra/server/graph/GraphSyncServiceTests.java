@@ -105,6 +105,23 @@ class GraphSyncServiceTests {
     }
 
     @Test
+    void storesJobsAsEmployeePropertiesAndOverwritesThem() {
+        var developer = new Employee("V001", "V001", 10.5, List.of("J05", "J02"), List.of("G3"), List.of("SS10"));
+        service.sync(new CareerGraph(developer, List.of(), List.of()), LOAD_DATE);
+
+        assertThat(count("MATCH (e:Employee {employeeId: 'V001'}) WHERE e.jobIds = ['J02', 'J05'] "
+                + "AND e.jobGradeIds = ['G3'] AND e.skillsetIds = ['SS10'] RETURN count(e) AS c")).isEqualTo(1);
+        assertThat(nodes()).as("직무는 노드로 만들지 않는다").isEqualTo(1);
+
+        service.sync(new CareerGraph(new Employee("V001", "V001", 10.5, List.of("J03"), List.of(), List.of()),
+                List.of(), List.of()), LOAD_DATE);
+
+        assertThat(count("MATCH (e:Employee {employeeId: 'V001'}) WHERE e.jobIds = ['J03'] "
+                + "AND e.jobGradeIds = [] AND e.skillsetIds = [] RETURN count(e) AS c"))
+                .as("재적재하면 빠진 값이 남지 않는다").isEqualTo(1);
+    }
+
+    @Test
     void syncAllMatchesOneByOne() {
         var people = List.of(person("V001", "P1"), person("V002", "P1"), person("V003", "P2"));
         var result = service.syncAll(people, LOAD_DATE);

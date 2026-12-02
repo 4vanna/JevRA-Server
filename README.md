@@ -20,6 +20,7 @@ com.jevra.server
 ├── auth/                         # 인증·토큰·이메일 인증 (DTO는 auth/dto/)
 ├── user/                         # 계정·역할·내 정보 (DTO는 user/dto/)
 ├── ai/                           # AI 서버 연동 클라이언트·요청/응답 DTO
+├── chat/                         # 챗봇 질의 중계 (DTO는 chat/dto/)
 ├── profile/                      # 경력 파일 업로드·처리 상태
 ├── review/                       # HR 검토·승인
 ├── entity/                       # 표준 엔티티·구성원·프로젝트
@@ -167,6 +168,42 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - `nodeTypes`: `EMPLOYEE`, `PROJECT`, `SKILL`, `CLIENT`
 - `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
 - 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
+
+## 그래프 검색 API
+
+`POST /api/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다.
+
+| intent | 조회 |
+|---|---|
+| `employee_search` | 조건에 맞는 직원 |
+| `similar_experience` | `target.similarToProjectId`가 있으면 그 프로젝트와 기술이 겹치는 직원(다른 조건도 함께 적용), 없으면 조건에 맞는 직원 |
+| `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
+| `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
+| `available_staff`, `short_term_support`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+
+- 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
+- 직원 결과에는 후보 랭킹 근거(`skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`과, 랭킹 명세가 하나만 받는 `jobId`는 `null`입니다.
+- `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
+- `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
+- 직무·직무등급·스킬셋은 직원 노드의 속성(`jobIds`, `jobGradeIds`, `skillsetIds`)으로 적재되어 검색 조건으로 쓸 수 있습니다. 노드가 아니라서 그래프 화면에는 보이지 않습니다.
+- 자격·팀은 그래프에 적재되지 않아, 이 조건이 있으면 결과가 나오지 않습니다.
+
+## 챗봇 API
+
+`POST /api/v1/chat` (Bearer). 앱은 질문만 보내고, 서버가 AI에 해석을 맡긴 뒤 그 조건으로 조회·랭킹까지 해서 돌려줍니다.
+
+요청: `{conversationId, question, history?, pending?, option?}`. 대화는 서버에 저장하지 않으므로 앱이 보관해 함께 보냅니다.
+
+| 응답 `type` | 내용 | 앱이 할 일 |
+|---|---|---|
+| `answer` | `status`(`OK`, `PLANNED`), `message`, `query`, `resolved`, `results`, `graph` | `query`를 다음 질문의 `history` assistant 턴에 담아 보냄 |
+| `clarify` | `about`, `question`, `options`, `resolved`, `pending` | 고른 보기를 `option`, 그 `label`을 `question`, 받은 `pending`을 그대로 보냄 |
+| `notice` | `reason`, `message` | 안내 표시 |
+
+- 사람 목록(2명 이상)은 AI 후보 랭킹 순서이고 `fitScore`, `fitLabel`, `reasons`, `unmet`이 함께 있습니다. 랭킹에 실패하면 조회 순서 그대로이고 값은 `null` 또는 빈 목록입니다.
+- 같은 이름의 직원이 여러 명이면 `clarify`(`about: target`)로 되묻습니다.
+- 오류는 ProblemDetail에 `code`를 담습니다: 400 `CLIENT_VALIDATION_ERROR`, 404 `CLIENT_RESOURCE_NOT_FOUND`, 503 `AI_UNAVAILABLE`, 503 `GRAPH_UNAVAILABLE`
+- AI 해석과 랭킹은 각각 최대 40초(`ai.chat.read-timeout`)까지 기다립니다.
 
 ## 인증 API
 

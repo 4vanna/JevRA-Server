@@ -17,9 +17,10 @@ public class GraphSearchRepository {
     public enum Query {
         EMPLOYEE_SEARCH("employee-search.cypher"),
         EMPLOYEE_DETAIL("employee-detail.cypher"),
-        PROJECT_DETAIL("project-detail.cypher"),
+        PROJECT_REVIEW("project-review.cypher"),
         PROJECT_RECOMMENDATION("project-recommendation.cypher"),
-        GRAPH_EXPAND("graph-expand.cypher"),
+        CANDIDATE_EVIDENCE("candidate-evidence.cypher"),
+        GRAPH_SEARCH_NODES("graph-search-nodes.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
         GRAPH_NODE("graph-node.cypher"),
         GRAPH_NODE_DETAIL("graph-node-detail.cypher"),

@@ -1,0 +1,46 @@
+package com.jevra.server.chat.dto;
+
+import com.jevra.server.dto.GraphData;
+import com.jevra.server.dto.GraphSearchResponse;
+import java.util.List;
+import java.util.Map;
+
+/** 챗봇 응답. type으로 나뉜다. */
+public sealed interface ChatResponse {
+    String type();
+
+    /**
+     * 검색 결과.
+     *
+     * @param status   OK 또는 PLANNED(지원 예정)
+     * @param query    이해한 조건. 앱이 다음 질문의 history에 그대로 담아 보낸다.
+     * @param resolved 질문 속 표현을 어떻게 이해했는지
+     * @param results  사람 목록이면 적합도 순이고 fitLabel, reasons, unmet을 함께 담는다.
+     */
+    record Answer(
+            String type,
+            GraphSearchResponse.Status status,
+            String message,
+            Map<String, Object> query,
+            List<Map<String, Object>> resolved,
+            List<Map<String, Object>> results,
+            GraphData graph
+    ) implements ChatResponse {}
+
+    /** 되묻기. pending과 고른 보기는 앱이 다음 요청에 그대로 보낸다. */
+    record Clarify(
+            String type,
+            String about,
+            String question,
+            List<Map<String, Object>> options,
+            List<Map<String, Object>> resolved,
+            Map<String, Object> pending
+    ) implements ChatResponse {}
+
+    /** 검색 없이 끝난 안내. */
+    record Notice(String type, String reason, String message) implements ChatResponse {
+        public static Notice of(String reason, String message) {
+            return new Notice("notice", reason, message);
+        }
+    }
+}

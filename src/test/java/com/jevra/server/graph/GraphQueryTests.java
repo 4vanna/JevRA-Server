@@ -82,7 +82,8 @@ class GraphQueryTests {
                         containsInAnyOrder("S500", "MS107", "MS108")))
                 .andExpect(jsonPath("$.results[0].skills[?(@.name =~ /javascript/i)].origins[*]",
                         containsInAnyOrder("PROJECT", "PROFILE")))
-                .andExpect(jsonPath("$.graph.nodes", hasSize(10)));
+                // 검색 그래프는 찾은 노드만 보여준다. 펼치기는 이웃 확장 API가 한다.
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("EMPLOYEE:V001"))));
     }
 
     @Test
@@ -130,6 +131,162 @@ class GraphQueryTests {
         search("""
                 {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
                 .andExpect(jsonPath("$.results", hasSize(6)));
+    }
+
+    @Test
+    void acceptsAiQueriesAsTheyAre() throws Exception {
+        load("V001", participation("P0001", "a", "2024-01-01", "2024-12-31", false));
+        // JevRA-AI docs/chatbot_query.md, chatbot_rank.md의 예시와 목적별 질문
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"skillIds": ["S001"],
+                  "memberSkillIds": ["MS132", "MS160"], "minCareerYears": 5, "careerScope": "total"}, "target": {},
+                 "resolved": [
+                  {"text": "자바", "field": "skillIds", "standardIds": ["S001"], "status": "linked", "confidence": 1.0, "suggestions": [], "hrReason": null},
+                  {"text": "EugTech", "field": "clientIds", "standardIds": [], "status": "unresolved", "confidence": 0.57,
+                   "suggestions": [{"standardId": "C25", "name": "유진테크", "probability": 0.57}], "hrReason": "LOW_CONFIDENCE"},
+                  {"text": "홍길동", "field": "employeeName", "standardIds": [], "status": "name"}],
+                 "limit": 20}""").andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
+        for (String query : List.of(
+                "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {\"employeeName\": \"홍길동\"}",
+                "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {}",
+                "\"intent\": \"similar_experience\", \"filters\": {}, \"target\": {\"similarToProjectId\": \"P0322\"}",
+                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}")) {
+            search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 100}")
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
+        }
+        for (String query : List.of(
+                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
+                "\"intent\": \"short_term_support\", \"filters\": {\"availability\": {\"from\": \"2026-12\", \"to\": \"2026-12\"}}, \"target\": {}",
+                "\"intent\": \"growth_check\", \"filters\": {\"skillsetIds\": [\"SS13\"]}, \"target\": {\"employeeName\": \"홍길동\"}",
+                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
+            search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status", is("PLANNED")))
+                    .andExpect(jsonPath("$.results", hasSize(0)));
+        }
+        search("""
+                {"type": "query", "intent": "project_detail", "target": {}}""").andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void sameSkillInProjectOrProfileCountsAsOneCondition() throws Exception {
+        load("V001", List.of(work("P1001", "a", "S001")), List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+        load("V002", List.of(work("P1001", "b", "S009")), List.of(skill("MS132", "JAVA", SkillOrigin.PROFILE)));
+        load("V003", List.of(work("P1001", "c", "S009")), List.of(
+                skill("S009", "Spring Framework", SkillOrigin.PROJECT), skill("MS160", "java", SkillOrigin.PROFILE)));
+        load("V004", List.of(work("P1001", "d", "S009")), List.of(skill("MS200", "Spring", SkillOrigin.PROFILE)));
+
+        assertEmployees("\"skillIds\": [\"S001\"], \"memberSkillIds\": [\"MS132\", \"MS160\"]", "V001", "V002", "V003");
+        // 기술이 두 개면 둘 다 있어야 한다. 자바 보유기술이 스프링 조건까지 채우지는 않는다.
+        assertEmployees("\"skillIds\": [\"S001\", \"S009\"], \"memberSkillIds\": [\"MS132\", \"MS160\", \"MS200\"]", "V002", "V003");
+        assertEmployees("\"memberSkillIds\": [\"MS200\"]", "V004");
+    }
+
+    @Test
+    void estimatesAvailabilityAndEndedProjectsFromParticipation() throws Exception {
+        load("V001", participation("P1001", "a", "2020-01-01", "2021-12-31", false));
+        load("V002", participation("P1002", "b", "2020-01-01", null, true));
+        load("V003", participation("P1003", "c", "2020-01-01", "2099-12-31", false));
+        load("V004", participation("P1004", "d", "2020-01-01", null, false));
+
+        assertEmployees("\"availability\": {\"from\": \"2030-03\", \"to\": \"2030-03\"}", "V001", "V004");
+        assertEmployees("\"availability\": {\"from\": \"2021-12\", \"to\": \"2021-12\"}", "V004");
+        assertEmployees("\"availability\": {\"from\": \"2100-01\", \"to\": \"2100-01\"}", "V001", "V003", "V004");
+        assertEmployees("\"projectStatus\": \"ended\"", "V001");
+        assertEmployees("\"projectIds\": [\"P1002\"], \"projectStatus\": \"ended\"");
+    }
+
+    @Test
+    void findsEmployeeByTheNameInTheGraph() throws Exception {
+        load("V001", participation("P1001", "a", "2026-01-01", "2026-02-01", false));
+        load("V002", participation("P1001", "b", "2026-01-01", "2026-02-01", false));
+
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {}, "target": {"employeeName": "V002"}}""")
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V002"))));
+    }
+
+    @Test
+    void findsJavaDevelopersByJobAndSkill() throws Exception {
+        // "자바 개발자 찾아줘": AI가 자바는 기술 S001, 개발자는 직무 J05로 바꾼다.
+        load(withJobs("V001", List.of("J02", "J05"), List.of("G3"), List.of("SS10")),
+                List.of(work("P1001", "a", "S001")), List.of());
+        load(withJobs("V002", List.of("J02"), List.of("G3"), List.of("SS04")),
+                List.of(work("P1001", "b", "S001")), List.of());
+        load(withJobs("V003", List.of("J05"), List.of("G4"), List.of("SS10")),
+                List.of(work("P1001", "c", "S009")), List.of());
+
+        assertEmployees("\"skillIds\": [\"S001\"], \"jobIds\": [\"J05\"]", "V001");
+        assertEmployees("\"jobIds\": [\"J05\"]", "V001", "V003");
+        assertEmployees("\"skillsetIds\": [\"SS10\"], \"jobGradeIds\": [\"G3\"]", "V001");
+    }
+
+    @Test
+    void employeeResultsCarryRankingEvidence() throws Exception {
+        load(withJobs("V001", List.of("J05"), List.of(), List.of("SS10", "SS13")), List.of(
+                work("P1001", "a", "S001"), participation("P1002", "b", "2025-03-01", null, true),
+                participation("P1003", "c", null, null, false)), List.of(
+                skill("S001", "Java", SkillOrigin.PROJECT), skill("MS132", "Java", SkillOrigin.PROFILE)));
+
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
+                .andExpect(jsonPath("$.results[0].careerYears", is(10.0)))
+                .andExpect(jsonPath("$.results[0].availableFrom", nullValue()))
+                // 랭킹 명세의 jobId는 하나뿐이라 형식이 정해질 때까지 비운다.
+                .andExpect(jsonPath("$.results[0].jobId", nullValue()))
+                .andExpect(jsonPath("$.results[0].skillsetIds", is(List.of("SS10", "SS13"))))
+                .andExpect(jsonPath("$.results[0].memberSkillIds", is(List.of("MS132"))))
+                .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002", "P1003"))))
+                .andExpect(jsonPath("$.results[0].projects[0].roleIds", is(List.of("R14"))))
+                .andExpect(jsonPath("$.results[0].projects[0].skillIds", is(List.of("S001"))))
+                .andExpect(jsonPath("$.results[0].projects[0].start", is("2026-01")))
+                .andExpect(jsonPath("$.results[0].projects[0].end", is("2026-02")))
+                .andExpect(jsonPath("$.results[0].projects[1].end", nullValue()))
+                .andExpect(jsonPath("$.results[0].projects[2].start", nullValue()));
+    }
+
+    @Test
+    void similarExperienceSharesSkillsAndKeepsOtherConditions() throws Exception {
+        load("V001", List.of(work("P1001", "a", "S001")), List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+        load("V002", List.of(work("P1002", "b", "S001")), List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+        load("V003", List.of(work("P1003", "c", "S002")), List.of(skill("S002", "C", SkillOrigin.PROJECT)));
+
+        search("""
+                {"type": "query", "intent": "similar_experience", "filters": {}, "target": {"similarToProjectId": "P1001"}}""")
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V001", "V002"))))
+                .andExpect(jsonPath("$.results[0].projects[0].projectId", is("P1001")));
+        search("""
+                {"type": "query", "intent": "similar_experience", "filters": {"projectIds": ["P1002"]},
+                 "target": {"similarToProjectId": "P1001"}}""")
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V002"))));
+        search("""
+                {"type": "query", "intent": "similar_experience", "filters": {"projectIds": ["P1003"]},
+                 "target": {"similarToProjectId": "P1001"}}""")
+                .andExpect(jsonPath("$.results", hasSize(0)));
+    }
+
+    @Test
+    void projectReviewReturnsEndedProjectsWithEveryParticipant() throws Exception {
+        for (int i = 0; i < 60; i++) {
+            load("V" + (100 + i), List.of(work("P1001", "a" + i, "S" + (100 + i))), List.of());
+        }
+        load("V100", List.of(work("P1001", "a0", "S100"), work("P1001", "again", "S100")), List.of());
+        load("V900", participation("P1002", "b", "2025-01-01", null, true));
+        load("V901", participation("P1003", "c", "2025-01-01", null, false));
+
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"clientIds": ["C02"], "projectStatus": "ended"}}""")
+                .andExpect(jsonPath("$.results[*].projectId", is(List.of("P1001"))))
+                .andExpect(jsonPath("$.results[0].requiredSkills", hasSize(60)))
+                .andExpect(jsonPath("$.results[0].participants", hasSize(60)))
+                .andExpect(jsonPath("$.results[0].participants[0].roleIds", is(List.of("R14"))))
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("PROJECT:P1001"))));
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"clientIds": ["C02"]}}""")
+                .andExpect(jsonPath("$.results[*].projectId", is(List.of("P1001", "P1002", "P1003"))));
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"projectIds": ["P1001"], "roleIds": ["R99"]}}""")
+                .andExpect(jsonPath("$.results", hasSize(0)));
     }
 
     @Test
@@ -249,6 +406,12 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.results[*].employeeId", containsInAnyOrder(employeeIds)));
     }
 
+    private void assertEmployees(String filters, String... employeeIds) throws Exception {
+        search("{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": {" + filters + "}}")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[*].employeeId", containsInAnyOrder(employeeIds)));
+    }
+
     private ResultActions search(String body) throws Exception {
         return mockMvc.perform(post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body));
     }
@@ -276,14 +439,32 @@ class GraphQueryTests {
     }
 
     private void load(String employeeId, List<Participation> participations, List<SkillLink> skills) {
-        sync.sync(new CareerGraph(new Employee(employeeId, employeeId, 10.0), participations, skills), LOAD_DATE);
+        load(new Employee(employeeId, employeeId, 10.0), participations, skills);
+    }
+
+    private void load(Employee employee, List<Participation> participations, List<SkillLink> skills) {
+        sync.sync(new CareerGraph(employee, participations, skills), LOAD_DATE);
+    }
+
+    private static Employee withJobs(String employeeId, List<String> jobIds, List<String> jobGradeIds,
+                                     List<String> skillsetIds) {
+        return new Employee(employeeId, employeeId, 10.0, jobIds, jobGradeIds, skillsetIds);
+    }
+
+    private static Participation work(String projectId, String rowId, String... skillIds) {
+        return participation(projectId, rowId, "2026-01-01", "2026-02-01", false, List.of(skillIds));
     }
 
     private static Participation participation(String projectId, String rowId, String start, String end,
                                                boolean ongoing) {
+        return participation(projectId, rowId, start, end, ongoing, List.of());
+    }
+
+    private static Participation participation(String projectId, String rowId, String start, String end,
+                                               boolean ongoing, List<String> skillIds) {
         var project = new Project(projectId, projectId, "운영", 2026, false, List.of("D01"),
                 List.of(new Client("C02", "SK텔레콤", "SK그룹")));
-        return new Participation(project, rowId, List.of("R14"), List.of(),
+        return new Participation(project, rowId, List.of("R14"), skillIds,
                 start == null ? null : LocalDate.parse(start), end == null ? null : LocalDate.parse(end),
                 ongoing, null, FactSource.JEV, 0.9);
     }

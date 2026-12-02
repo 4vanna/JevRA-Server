@@ -44,8 +44,10 @@ public final class CareerGraphAssembler {
         skills.addAll(skillLinks(ofField(decisions, "skills"), SkillOrigin.PROJECT));
         skills.addAll(skillLinks(ofField(decisions, "member_skill"), SkillOrigin.PROFILE));
         // 프로필에 이름이 없어 구성원 ID를 이름으로 쓴다.
-        return new CareerGraph(new Employee(profile.memberId(), profile.memberId(), profile.careerYears()),
-                participations, skills);
+        // 직무·직무등급·스킬셋은 직무 표 두 개(profile_job, member_job)의 행마다 판정되므로 파일 전체에서 모은다.
+        var employee = new Employee(profile.memberId(), profile.memberId(), profile.careerYears(),
+                ids(decisions, "job"), ids(decisions, "job_grade"), ids(decisions, "skillset"));
+        return new CareerGraph(employee, participations, skills);
     }
 
     private List<SkillLink> skillLinks(List<Decision> decisions, SkillOrigin origin) {

@@ -26,11 +26,31 @@ public record CareerGraph(
         requireUnique(skills, s -> s.skill().skillId(), "보유기술");
     }
 
-    /** 직원 노드. {@code careerYears}를 모르면 {@code null}. */
-    public record Employee(String employeeId, String name, Double careerYears) {
+    /**
+     * 직원 노드. {@code careerYears}를 모르면 {@code null}.
+     *
+     * <p>직무·직무등급·스킬셋은 노드를 만들지 않고 직원 노드의 속성으로 둔다. 검색 조건으로만 쓰고
+     * 그래프 화면에는 보이지 않는다. 한 직원이 여러 개를 가질 수 있어 중복을 없애고 정렬한다.
+     */
+    public record Employee(
+            String employeeId,
+            String name,
+            Double careerYears,
+            List<String> jobIds,
+            List<String> jobGradeIds,
+            List<String> skillsetIds
+    ) {
         public Employee {
             requireText(employeeId, "employeeId");
             requireText(name, "name");
+            jobIds = sortedIds(jobIds, "jobIds");
+            jobGradeIds = sortedIds(jobGradeIds, "jobGradeIds");
+            skillsetIds = sortedIds(skillsetIds, "skillsetIds");
+        }
+
+        /** 직무 정보가 없는 직원. */
+        public Employee(String employeeId, String name, Double careerYears) {
+            this(employeeId, name, careerYears, List.of(), List.of(), List.of());
         }
     }
 
@@ -153,6 +173,15 @@ public record CareerGraph(
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " 값이 필요합니다.");
         }
+    }
+
+    /** {@code null}은 빈 목록으로 보고, 빈 ID는 거부한다. */
+    private static List<String> sortedIds(List<String> ids, String field) {
+        if (ids == null) {
+            return List.of();
+        }
+        ids.forEach(id -> requireText(id, field));
+        return ids.stream().distinct().sorted().toList();
     }
 
     private static void requireConfidence(Double confidence) {
