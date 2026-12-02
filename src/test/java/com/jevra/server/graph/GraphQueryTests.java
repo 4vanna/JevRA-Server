@@ -207,8 +207,24 @@ class GraphQueryTests {
     }
 
     @Test
+    void findsJavaDevelopersByJobAndSkill() throws Exception {
+        // "자바 개발자 찾아줘": AI가 자바는 기술 S001, 개발자는 직무 J05로 바꾼다.
+        load(withJobs("V001", List.of("J02", "J05"), List.of("G3"), List.of("SS10")),
+                List.of(work("P1001", "a", "S001")), List.of());
+        load(withJobs("V002", List.of("J02"), List.of("G3"), List.of("SS04")),
+                List.of(work("P1001", "b", "S001")), List.of());
+        load(withJobs("V003", List.of("J05"), List.of("G4"), List.of("SS10")),
+                List.of(work("P1001", "c", "S009")), List.of());
+
+        assertEmployees("\"skillIds\": [\"S001\"], \"jobIds\": [\"J05\"]", "V001");
+        assertEmployees("\"jobIds\": [\"J05\"]", "V001", "V003");
+        assertEmployees("\"skillsetIds\": [\"SS10\"], \"jobGradeIds\": [\"G3\"]", "V001");
+    }
+
+    @Test
     void employeeResultsCarryRankingEvidence() throws Exception {
-        load("V001", List.of(work("P1001", "a", "S001"), participation("P1002", "b", "2025-03-01", null, true),
+        load(withJobs("V001", List.of("J05"), List.of(), List.of("SS10", "SS13")), List.of(
+                work("P1001", "a", "S001"), participation("P1002", "b", "2025-03-01", null, true),
                 participation("P1003", "c", null, null, false)), List.of(
                 skill("S001", "Java", SkillOrigin.PROJECT), skill("MS132", "Java", SkillOrigin.PROFILE)));
 
@@ -216,8 +232,9 @@ class GraphQueryTests {
                 {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1001"]}}""")
                 .andExpect(jsonPath("$.results[0].careerYears", is(10.0)))
                 .andExpect(jsonPath("$.results[0].availableFrom", nullValue()))
+                // 랭킹 명세의 jobId는 하나뿐이라 형식이 정해질 때까지 비운다.
                 .andExpect(jsonPath("$.results[0].jobId", nullValue()))
-                .andExpect(jsonPath("$.results[0].skillsetIds", hasSize(0)))
+                .andExpect(jsonPath("$.results[0].skillsetIds", is(List.of("SS10", "SS13"))))
                 .andExpect(jsonPath("$.results[0].memberSkillIds", is(List.of("MS132"))))
                 .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002", "P1003"))))
                 .andExpect(jsonPath("$.results[0].projects[0].roleIds", is(List.of("R14"))))
@@ -422,7 +439,16 @@ class GraphQueryTests {
     }
 
     private void load(String employeeId, List<Participation> participations, List<SkillLink> skills) {
-        sync.sync(new CareerGraph(new Employee(employeeId, employeeId, 10.0), participations, skills), LOAD_DATE);
+        load(new Employee(employeeId, employeeId, 10.0), participations, skills);
+    }
+
+    private void load(Employee employee, List<Participation> participations, List<SkillLink> skills) {
+        sync.sync(new CareerGraph(employee, participations, skills), LOAD_DATE);
+    }
+
+    private static Employee withJobs(String employeeId, List<String> jobIds, List<String> jobGradeIds,
+                                     List<String> skillsetIds) {
+        return new Employee(employeeId, employeeId, 10.0, jobIds, jobGradeIds, skillsetIds);
     }
 
     private static Participation work(String projectId, String rowId, String... skillIds) {

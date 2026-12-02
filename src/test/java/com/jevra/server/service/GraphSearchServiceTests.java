@@ -94,7 +94,8 @@ class GraphSearchServiceTests {
         when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(List.of(employee));
         var projects = List.of(Map.of("projectId", "P0001"));
         when(repository.execute(Query.CANDIDATE_EVIDENCE, Map.of("employeeIds", List.of("V001")))).thenReturn(List.of(
-                Map.of("employeeId", "V001", "memberSkillIds", List.of("MS132"), "projects", projects)));
+                Map.of("employeeId", "V001", "skillsetIds", List.of("SS10"), "memberSkillIds", List.of("MS132"),
+                        "projects", projects)));
 
         var candidate = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null)).results().get(0);
 
@@ -103,7 +104,7 @@ class GraphSearchServiceTests {
                 .containsEntry("careerYears", null)
                 .containsEntry("availableFrom", null)
                 .containsEntry("jobId", null)
-                .containsEntry("skillsetIds", List.of())
+                .containsEntry("skillsetIds", List.of("SS10"))
                 .containsEntry("memberSkillIds", List.of("MS132"))
                 .containsEntry("projects", projects);
     }
