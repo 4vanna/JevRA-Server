@@ -397,6 +397,10 @@ public class HrReviewService {
         long hrUserId = ProfileAccessScope.extractUserId(principal);
 
         DecisionReviewTxResult txResult = transactionTemplate.execute(tx -> {
+            // resolveCluster와 동일한 락 순서(review_cluster -> decision_log)를 보장해 동시 요청 교착을 방지한다.
+            reviewRepository.findReviewClusterIdByDecisionId(decisionId)
+                    .ifPresent(reviewRepository::lockClusterForUpdate);
+
             HrReviewRepository.LockedDecision old = reviewRepository.lockDecisionForUpdate(decisionId)
                     .orElseThrow(() -> ReviewException.notFound(
                             "DECISION_NOT_FOUND",
@@ -486,10 +490,15 @@ public class HrReviewService {
                     boolean hasConfirmed = reviewRepository.countConfirmedInCluster(old.reviewClusterId()) > 0L;
                     ReviewClusterStatus clusterStatus =
                             hasConfirmed ? ReviewClusterStatus.CONFIRMED : ReviewClusterStatus.EXCLUDED;
+                    String clusterStandardId = hasConfirmed
+                            ? (resolved.standardId() != null
+                                    ? resolved.standardId()
+                                    : reviewRepository.findRepresentativeConfirmedStandardId(old.reviewClusterId()))
+                            : null;
                     reviewRepository.updateClusterResolved(
                             old.reviewClusterId(),
                             clusterStatus,
-                            hasConfirmed ? resolved.standardId() : null,
+                            clusterStandardId,
                             hrUserId
                     );
                 }
@@ -574,6 +583,9 @@ public class HrReviewService {
 
         String catalogVersion = null;
         int deactivatedAliases = reviewRepository.deactivateAliasesByDecisionId(old.id());
+        if (old.reviewClusterId() != null) {
+            deactivatedAliases += reviewRepository.deactivateAliasesByClusterId(old.reviewClusterId());
+        }
         if (deactivatedAliases > 0) {
             catalogVersion = standardEntityRepository.bumpCatalogVersion();
         }

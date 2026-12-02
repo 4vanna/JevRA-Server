@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -62,6 +63,7 @@ public class ProfileNormalizationService {
     private final AiNormalizeProperties properties;
     private final TransactionTemplate transactionTemplate;
     private final ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider;
+    private final ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider;
     private final ExecutorService executor;
 
     public ProfileNormalizationService(
@@ -72,12 +74,26 @@ public class ProfileNormalizationService {
             TransactionTemplate transactionTemplate,
             ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider
     ) {
+        this(repository, storage, aiNormalizeClient, properties, transactionTemplate, resultHandlerProvider, null);
+    }
+
+    @Autowired
+    public ProfileNormalizationService(
+            ProfileFileRepository repository,
+            ProfileFileStorage storage,
+            AiNormalizeClient aiNormalizeClient,
+            AiNormalizeProperties properties,
+            TransactionTemplate transactionTemplate,
+            ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider,
+            ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider
+    ) {
         this.repository = repository;
         this.storage = storage;
         this.aiNormalizeClient = aiNormalizeClient;
         this.properties = properties;
         this.transactionTemplate = transactionTemplate;
         this.resultHandlerProvider = resultHandlerProvider;
+        this.autoCompletionHandlerProvider = autoCompletionHandlerProvider;
         this.executor = createBoundedExecutor(properties.poolSize(), properties.queueCapacity());
     }
 
@@ -299,7 +315,7 @@ public class ProfileNormalizationService {
         String catalogVersion = blankToNull(response.standardVersion());
         String modelVersion = extractModelVersion(response);
 
-        transactionTemplate.executeWithoutResult(status -> {
+        Runnable postCommitHook = transactionTemplate.execute(status -> {
             boolean transitioned = repository.markJobSucceeded(
                     ctx.fileId(),
                     ctx.jobId(),
@@ -314,13 +330,29 @@ public class ProfileNormalizationService {
                 log.warn("정규화 성공 결과 반영 건너뜀 — 작업 또는 파일 상태가 이미 변경되었습니다 (fileId={}, jobId={}, targetStatus={})",
                         ctx.fileId(), ctx.jobId(), nextStatus);
                 status.setRollbackOnly();
-                return;
+                return null;
             }
             ProfileNormalizationResultHandler handler = resultHandlerProvider.getIfAvailable();
             if (handler != null) {
                 handler.onNormalized(ctx.fileId(), ctx.jobId(), ctx.employeeId(), response);
             }
+            if (nextStatus == ProfileFileStatus.COMPLETED && autoCompletionHandlerProvider != null) {
+                ProfileAutoCompletionHandler autoHandler = autoCompletionHandlerProvider.getIfAvailable();
+                if (autoHandler != null) {
+                    return autoHandler.onAutoCompletedInTx(ctx.fileId()).orElse(null);
+                }
+            }
+            return null;
         });
+
+        if (postCommitHook != null) {
+            try {
+                postCommitHook.run();
+            } catch (RuntimeException e) {
+                log.warn("자동확정 경력 후속 훅 실행 실패 — PostgreSQL 확정은 유지됨 (fileId={}, employeeId={}, reason={})",
+                        ctx.fileId(), ctx.employeeId(), e.getMessage());
+            }
+        }
     }
 
     private void markFailedSafely(
@@ -408,7 +440,7 @@ public class ProfileNormalizationService {
     }
 
     @PreDestroy
-    void shutdown() {
+    public void shutdown() {
         executor.shutdownNow();
     }
 }
