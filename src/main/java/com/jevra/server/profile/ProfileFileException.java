@@ -179,4 +179,19 @@ public class ProfileFileException extends RuntimeException {
                 props
         );
     }
+
+    public static ProfileFileException graphSyncConflict(
+            String fileId,
+            GraphSyncStatus currentStatus,
+            String message
+    ) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        if (fileId != null) {
+            props.put("fileId", fileId);
+        }
+        if (currentStatus != null) {
+            props.put("graphSyncStatus", currentStatus.name());
+        }
+        return new ProfileFileException(HttpStatus.CONFLICT, "GRAPH_SYNC_CONFLICT", message, props);
+    }
 }
