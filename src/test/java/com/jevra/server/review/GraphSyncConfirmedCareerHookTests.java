@@ -49,10 +49,13 @@ class GraphSyncConfirmedCareerHookTests {
 
         verify(builder).buildForEmployee("EMP-1");
         verify(syncService).sync(eq(graph), any(LocalDate.class));
+        JdbcClient.StatementSpec stmt = jdbcClient.sql("");
+        verify(stmt).params("RUNNING", null, "job-1");
+        verify(stmt).params("SYNCED", 2, "job-1");
     }
 
     @Test
-    void 그래프_동기화_실패시에도_예외를_전파하지_않고_PG_확정을_보존한다() {
+    void 그래프_동기화_실패시에도_예외를_전파하지_않고_PG_확정과_오류_메시지를_기록한다() {
         ReviewProperties props = new ReviewProperties(
                 new ReviewProperties.AiHrDecisions("mock", Duration.ofSeconds(2), Duration.ofSeconds(5)),
                 new ReviewProperties.GraphSync(true)
@@ -78,6 +81,9 @@ class GraphSyncConfirmedCareerHookTests {
                 new ConfirmedCareerHook.ConfirmedCareerEvent("file-2", "EMP-2", "job-2", 1)))
                 .doesNotThrowAnyException();
         verify(syncService).sync(eq(graph), any(LocalDate.class));
+        JdbcClient.StatementSpec stmt = jdbcClient.sql("");
+        verify(stmt).params("RUNNING", null, "job-2");
+        verify(stmt).params("FAILED", "Neo4j down", "job-2");
     }
 
     @Test

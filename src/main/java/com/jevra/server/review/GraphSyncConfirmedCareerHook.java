@@ -60,20 +60,26 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
             return;
         }
 
-        updateJobGraphSyncStatus(event.latestJobId(), "RUNNING", null);
+        updateJobGraphSyncStatus(event.latestJobId(), "RUNNING", null, null);
         try {
             syncService.sync(graphOpt.get(), LocalDate.now());
-            updateJobGraphSyncStatus(event.latestJobId(), "SYNCED", event.graphTargetRevision());
+            updateJobGraphSyncStatus(event.latestJobId(), "SYNCED", event.graphTargetRevision(), null);
             log.info("HR 확정 경력 Neo4j 동기화 완료 (fileId={}, employeeId={}, revision={})",
                     event.fileId(), event.employeeId(), event.graphTargetRevision());
         } catch (RuntimeException e) {
-            updateJobGraphSyncStatus(event.latestJobId(), "FAILED", null);
+            String errorMessage = sanitizeErrorMessage(e);
+            updateJobGraphSyncStatus(event.latestJobId(), "FAILED", null, errorMessage);
             log.warn("HR 확정 경력 Neo4j 동기화 실패 — PostgreSQL 확정은 유지됨 (fileId={}, employeeId={}, reason={})",
-                    event.fileId(), event.employeeId(), e.getMessage());
+                    event.fileId(), event.employeeId(), errorMessage);
         }
     }
 
-    private void updateJobGraphSyncStatus(String jobId, String status, Integer appliedRevision) {
+    private void updateJobGraphSyncStatus(
+            String jobId,
+            String status,
+            Integer appliedRevision,
+            String errorMessage
+    ) {
         if (jobId == null || jobId.isBlank()) {
             return;
         }
@@ -81,7 +87,9 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
             jdbcClient.sql("""
                     UPDATE processing_job
                     SET graph_sync_status = ?,
-                        graph_applied_revision = ?
+                        graph_applied_revision = ?,
+                        graph_sync_error = NULL,
+                        graph_sync_updated_at = NOW()
                     WHERE id = ?
                     """)
                     .params(status, appliedRevision, jobId)
@@ -89,11 +97,22 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
         } else {
             jdbcClient.sql("""
                     UPDATE processing_job
-                    SET graph_sync_status = ?
+                    SET graph_sync_status = ?,
+                        graph_sync_error = ?,
+                        graph_sync_updated_at = NOW()
                     WHERE id = ?
                     """)
-                    .params(status, jobId)
+                    .params(status, errorMessage, jobId)
                     .update();
         }
+    }
+
+    private static String sanitizeErrorMessage(RuntimeException e) {
+        String message = e.getMessage();
+        if (message == null || message.isBlank()) {
+            return e.getClass().getSimpleName();
+        }
+        String trimmed = message.trim();
+        return trimmed.length() > 1000 ? trimmed.substring(0, 1000) : trimmed;
     }
 }
