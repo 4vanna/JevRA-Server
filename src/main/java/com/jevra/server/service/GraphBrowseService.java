@@ -7,9 +7,12 @@ import com.jevra.server.dto.GraphNodeType;
 import com.jevra.server.dto.GraphOverviewResponse;
 import com.jevra.server.dto.GraphRelationshipType;
 import com.jevra.server.dto.GraphResponse;
+import com.jevra.server.profile.ProfileAccessScope.Scope;
+import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -19,8 +22,14 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+/**
+ * 그래프 탐색. 모든 조회는 로그인 사용자의 조회 범위({@link Scope}) 안의 직원만 보여준다.
+ * 범위 밖 직원 노드를 직접 열면 403, 함께 딸려 나오는 노드라면 결과에서 뺀다.
+ */
 @Service
 public class GraphBrowseService {
+    private static final String EMPLOYEE_PREFIX = "EMPLOYEE:";
+
     private static final int MAX_OFFSET = 10_000;
 
     private final GraphSearchRepository repository;
@@ -29,7 +38,7 @@ public class GraphBrowseService {
         this.repository = repository;
     }
 
-    public GraphResponse browse(String centerNodeId, int depth, int limitNodes, int limitEdges,
+    public GraphResponse browse(Scope scope, String centerNodeId, int depth, int limitNodes, int limitEdges,
                                 List<GraphNodeType> nodeTypes) {
         var nodes = new LinkedHashMap<String, GraphData.Node>();
         var edges = new LinkedHashSet<GraphData.Edge>();
@@ -39,6 +48,7 @@ public class GraphBrowseService {
             if (center == null) {
                 return new GraphResponse(false, List.of(), List.of());
             }
+            requireVisible(scope, center);
             nodes.put(center.id(), center);
         }
 
@@ -46,11 +56,11 @@ public class GraphBrowseService {
         // 중심이 없으면 시작점이 없으므로 한 번만 읽는다.
         for (int step = 0; step < (hasCenter ? depth : 1); step++) {
             int before = nodes.size();
-            List<Map<String, Object>> rows = repository.execute(Query.GRAPH_BROWSE, Map.of(
+            List<Map<String, Object>> rows = repository.execute(Query.GRAPH_BROWSE, scoped(scope, Map.of(
                     "nodeIds", List.copyOf(nodes.keySet()),
                     "nodeTypes", nodeTypes.stream().map(Enum::name).distinct().toList(),
                     // 한도를 넘는 것이 있는지 알 수 있게 하나 더 읽는다.
-                    "rowLimit", limitEdges + 1));
+                    "rowLimit", limitEdges + 1)));
             for (var row : rows) {
                 truncated |= !add(row, nodes, edges, limitNodes, limitEdges);
             }
@@ -84,11 +94,11 @@ public class GraphBrowseService {
         return true;
     }
 
-    public GraphOverviewResponse overview(List<GraphNodeType> nodeTypes, boolean includeIsolated) {
+    public GraphOverviewResponse overview(Scope scope, List<GraphNodeType> nodeTypes, boolean includeIsolated) {
         List<String> types = nodeTypes.stream().map(Enum::name).distinct().toList();
-        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_OVERVIEW, Map.of(
+        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_OVERVIEW, scoped(scope, Map.of(
                 "nodeTypes", types,
-                "includeIsolated", includeIsolated));
+                "includeIsolated", includeIsolated)));
         var counts = new LinkedHashMap<String, Integer>();
         for (GraphNodeType type : GraphNodeType.values()) {
             if (types.isEmpty() || types.contains(type.name())) {
@@ -107,12 +117,15 @@ public class GraphBrowseService {
         return new GraphOverviewResponse(List.copyOf(nodes), counts);
     }
 
-    public GraphNodeDetailResponse detail(String nodeId) {
-        Map<String, Object> row = findDetail(nodeId);
+    public GraphNodeDetailResponse detail(Scope scope, String nodeId) {
+        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE_DETAIL,
+                scoped(scope, Map.of("nodeId", nodeId.strip())));
+        Map<String, Object> row = rows.isEmpty() ? null : rows.get(0);
         GraphData.Node node = row == null ? null : GraphData.Node.from(row.get("node"));
         if (node == null) {
             throw notFound();
         }
+        requireVisible(scope, node);
         var counts = new LinkedHashMap<String, Integer>();
         for (GraphNodeType type : GraphNodeType.values()) {
             counts.put(type.name(), 0);
@@ -128,18 +141,19 @@ public class GraphBrowseService {
         return new GraphNodeDetailResponse(node.id(), node.type(), node.label(), counts, node.properties());
     }
 
-    public GraphNeighborsResponse neighbors(String nodeId, String cursor, int limit,
+    public GraphNeighborsResponse neighbors(Scope scope, String nodeId, String cursor, int limit,
                                             List<GraphRelationshipType> types) {
         int offset = offset(cursor);
-        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE_NEIGHBORS, Map.of(
+        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE_NEIGHBORS, scoped(scope, Map.of(
                 "nodeId", nodeId.strip(),
                 "types", types.stream().map(Enum::name).distinct().toList(),
                 "offset", offset,
-                "limit", limit));
+                "limit", limit)));
         GraphData.Node root = rows.isEmpty() ? null : GraphData.Node.from(rows.get(0).get("node"));
         if (root == null) {
             throw notFound();
         }
+        requireVisible(scope, root);
         Map<String, Object> row = rows.get(0);
         var nodes = new LinkedHashMap<String, GraphData.Node>();
         var edges = new ArrayList<GraphData.Edge>();
@@ -167,9 +181,19 @@ public class GraphBrowseService {
         return rows.isEmpty() ? null : GraphData.Node.from(rows.get(0).get("node"));
     }
 
-    private Map<String, Object> findDetail(String nodeId) {
-        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", nodeId.strip()));
-        return rows.isEmpty() ? null : rows.get(0);
+    /** 조회 조건에 조회 범위를 붙인다. {@code employeeIds}가 null이면 전체 직원이라 Map.of를 쓸 수 없다. */
+    private static Map<String, Object> scoped(Scope scope, Map<String, Object> parameters) {
+        var scoped = new HashMap<String, Object>(parameters);
+        scoped.put("employeeIds", scope.cypherEmployeeIds());
+        return scoped;
+    }
+
+    /** 범위 밖 직원 노드를 직접 열면 403. 직원이 아닌 노드는 누구나 본다. */
+    private static void requireVisible(Scope scope, GraphData.Node node) {
+        if ("EMPLOYEE".equals(node.type()) && node.id().startsWith(EMPLOYEE_PREFIX)
+                && !scope.allows(node.id().substring(EMPLOYEE_PREFIX.length()))) {
+            throw ProfileFileException.forbidden("이 직원의 그래프를 볼 권한이 없습니다.");
+        }
     }
 
     private static int offset(String cursor) {

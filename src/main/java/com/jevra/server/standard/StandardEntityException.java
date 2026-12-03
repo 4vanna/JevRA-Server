@@ -30,6 +30,10 @@ public class StandardEntityException extends RuntimeException {
         return new StandardEntityException(HttpStatus.UNAUTHORIZED, code, message);
     }
 
+    public static StandardEntityException forbidden(String code, String message) {
+        return new StandardEntityException(HttpStatus.FORBIDDEN, code, message);
+    }
+
     public static StandardEntityException notFound(String code, String message) {
         return new StandardEntityException(HttpStatus.NOT_FOUND, code, message);
     }

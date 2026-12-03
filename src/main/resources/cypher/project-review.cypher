@@ -62,7 +62,9 @@ RETURN projectId,
        // 역할을 물으면 그 역할로 참여한 사람만 보여준다. 여러 번 참여한 사람은 역할을 합쳐 한 번만 보여준다.
        COLLECT {
            MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
-           WHERE size($roleIds) = 0 OR any(roleId IN $roleIds WHERE roleId IN coalesce(participation.roles, []))
+           WHERE (size($roleIds) = 0 OR any(roleId IN $roleIds WHERE roleId IN coalesce(participation.roles, [])))
+             // 조회 범위 밖 직원은 참여자로 보여주지 않는다. $employeeIds가 null이면 전체 직원이다.
+             AND ($employeeIds IS NULL OR toString(coalesce(employee.employeeId, employee.id)) IN $employeeIds)
            WITH employee, employee.employeeId AS employeeId,
                 collect(coalesce(participation.roles, [])) AS roleLists
            ORDER BY employeeId
