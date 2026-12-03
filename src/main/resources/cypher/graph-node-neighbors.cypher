@@ -26,6 +26,8 @@ CALL {
          toString(coalesce(neighbor.employeeId, neighbor.projectId, neighbor.skillId, neighbor.clientId,
                            neighbor.companyId, neighbor.standardId, neighbor.id, elementId(neighbor))) AS neighborKey
     WHERE neighbor IS NOT NULL
+      // 조회 범위 밖 직원은 보여주지도 세지도 않는다. $employeeIds가 null이면 전체 직원이다.
+      AND (neighborType <> 'EMPLOYEE' OR $employeeIds IS NULL OR neighborKey IN $employeeIds)
     // 같은 프로젝트에 여러 번 참여해도 한 번만 보여준다.
     WITH neighbor, neighborType, neighborKey,
          type(relationship) AS relationshipType, startNode(relationship) = node AS outgoing,

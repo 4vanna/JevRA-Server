@@ -1,29 +1,31 @@
 package com.jevra.server.profile;
 
+import com.jevra.server.service.TeamMemberRepository;
+import com.jevra.server.service.Viewer;
 import com.jevra.server.user.Role;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Component;
 
 /**
- * 역할·소속 기반 구성원 조회 범위 판별기.
+ * 역할·소속 기반 구성원 조회 범위 판별기. 프로필·그래프·챗봇 검색이 같은 기준을 쓴다 (팀 결정 11·12).
  *
  * <ul>
  *   <li>{@code HR}, {@code PM}: 전사 조회</li>
  *   <li>{@code TEAM_LEAD}: {@code team.leader_employee_id}가 본인인 팀의 현재 유효 {@code organization_membership} 구성원 + 본인</li>
  *   <li>{@code EMPLOYEE}: 본인만</li>
+ *   <li>역할이 없거나 모르는 역할: 아무도 볼 수 없음</li>
  * </ul>
  */
 @Component
 public class ProfileAccessScope {
 
-    private final JdbcClient jdbcClient;
+    private final TeamMemberRepository teamMembers;
 
-    public ProfileAccessScope(JdbcClient jdbcClient) {
-        this.jdbcClient = jdbcClient;
+    public ProfileAccessScope(TeamMemberRepository teamMembers) {
+        this.teamMembers = teamMembers;
     }
 
     public Scope resolve(Jwt jwt) {
@@ -32,30 +34,23 @@ public class ProfileAccessScope {
         return resolve(role, employeeId);
     }
 
+    /** 그래프·챗봇 검색처럼 토큰을 {@link Viewer}로 읽은 경우. 역할을 모르면 아무도 볼 수 없다. */
+    public Scope resolve(Viewer viewer) {
+        return viewer == null ? Scope.none() : resolve(viewer.role(), viewer.employeeId());
+    }
+
     public Scope resolve(Role role, String employeeId) {
         if (role == Role.HR || role == Role.PM) {
             return Scope.all();
         }
-        if (role == Role.EMPLOYEE) {
-            return employeeId == null ? Scope.none() : Scope.of(Set.of(employeeId));
-        }
-        // TEAM_LEAD: 본인이 팀장인 팀의 현재 활성 소속 구성원 + 본인
-        if (employeeId == null) {
+        if (role == null || employeeId == null) {
             return Scope.none();
         }
-        List<String> members = jdbcClient.sql("""
-                SELECT DISTINCT om.employee_id
-                FROM team t
-                JOIN organization_membership om
-                  ON om.team_id = t.id
-                 AND om.is_current = TRUE
-                 AND om.is_active = TRUE
-                WHERE t.leader_employee_id = ?
-                """)
-                .param(employeeId)
-                .query(String.class)
-                .list();
-        Set<String> allowed = new LinkedHashSet<>(members);
+        if (role == Role.EMPLOYEE) {
+            return Scope.of(Set.of(employeeId));
+        }
+        // TEAM_LEAD: 본인이 팀장인 팀의 현재 활성 소속 구성원 + 본인
+        Set<String> allowed = new LinkedHashSet<>(teamMembers.currentMembers(employeeId));
         allowed.add(employeeId);
         return Scope.of(allowed);
     }
@@ -81,20 +76,7 @@ public class ProfileAccessScope {
         if (employeeId == null) {
             return Scope.none();
         }
-        List<String> members = jdbcClient.sql("""
-                SELECT DISTINCT om.employee_id
-                FROM team t
-                JOIN organization_membership om
-                  ON om.team_id = t.id
-                 AND om.is_current = TRUE
-                 AND om.is_active = TRUE
-                WHERE t.leader_employee_id = ?
-                  AND om.employee_id <> ?
-                """)
-                .params(employeeId, employeeId)
-                .query(String.class)
-                .list();
-        return Scope.of(new LinkedHashSet<>(members));
+        return Scope.of(new LinkedHashSet<>(teamMembers.currentMembers(employeeId)));
     }
 
     public static Role extractRole(Jwt jwt) {
@@ -141,6 +123,11 @@ public class ProfileAccessScope {
 
         public boolean allows(String employeeId) {
             return unrestricted || (employeeId != null && employeeIds.contains(employeeId));
+        }
+
+        /** Cypher의 {@code $employeeIds} 값. null이면 전체 직원이다. */
+        public List<String> cypherEmployeeIds() {
+            return unrestricted ? null : employeeIds.stream().sorted().toList();
         }
     }
 }

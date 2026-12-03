@@ -22,6 +22,9 @@ WITH source, relationship, target, sourceType, targetType, sourceKey, targetKey,
      sourceType + ':' + sourceKey AS sourceId, targetType + ':' + targetKey AS targetId
 // 이미 보여주는 노드($nodeIds)에서 이어지는 것만 읽는다. 비어 있으면 전체에서 읽는다.
 WHERE (size($nodeIds) = 0 OR sourceId IN $nodeIds OR targetId IN $nodeIds)
+  // 조회 범위 밖 직원은 노드로도 관계 끝으로도 보여주지 않는다. $employeeIds가 null이면 전체 직원이다.
+  AND (sourceType <> 'EMPLOYEE' OR $employeeIds IS NULL OR sourceKey IN $employeeIds)
+  AND (targetType <> 'EMPLOYEE' OR $employeeIds IS NULL OR targetKey IN $employeeIds)
   AND (size($nodeTypes) = 0
        OR ((sourceId IN $nodeIds OR sourceType IN $nodeTypes) AND (targetId IN $nodeIds OR targetType IN $nodeTypes)))
 WITH DISTINCT source, target, sourceType, targetType, sourceKey, targetKey, sourceId, targetId,

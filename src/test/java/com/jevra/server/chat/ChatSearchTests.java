@@ -263,6 +263,32 @@ class ChatSearchTests {
     }
 
     @Test
+    void everySearchStaysInTheViewersScope() throws Exception {
+        team("T901", "V900", "V901");
+        team("T902", "V950", "V951");
+        for (String id : List.of("V900", "V901", "V951")) {
+            load(id, id);
+        }
+        AI.body = SEARCH;
+
+        // 단기 지원이 아닌 일반 검색도 팀장은 담당 팀원과 본인만, 직원은 본인만 찾는다.
+        // 다른 팀 직원(V951)은 답변·그래프·랭킹 근거 어디에도 나오지 않는다.
+        ask("자바 개발자 찾아줘", Role.TEAM_LEAD, "V900").andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V900", "V901"))))
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("EMPLOYEE:V900", "EMPLOYEE:V901"))));
+        assertThat(rankSent("$.candidates[*].employeeId")).isEqualTo(List.of("V900", "V901"));
+
+        AI.lastRankBody = null;
+        ask("자바 개발자 찾아줘", Role.EMPLOYEE, "V901")
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V901"))));
+        // 후보가 한 명이면 랭킹을 요청하지 않으므로 다른 사람이 AI로 보내지지도 않는다.
+        assertThat(AI.lastRankBody).isNull();
+
+        ask("자바 개발자 찾아줘", Role.HR, null)
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V900", "V901", "V951"))));
+    }
+
+    @Test
     void tellsPlannedPurposesWithTheConditions() throws Exception {
         AI.body = """
                 {"type": "query", "intent": "growth_check", "filters": {}, "target": {"employeeName": "유경은"}, "limit": 20}""";
