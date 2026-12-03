@@ -179,4 +179,20 @@ public class ProfileFileException extends RuntimeException {
                 props
         );
     }
+
+    public static ProfileFileException evidenceNotFound(String evidenceId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "EVIDENCE_NOT_FOUND",
+                "근거 정보를 찾을 수 없습니다: " + evidenceId
+        );
+    }
+
+    public static ProfileFileException sourceRowNotFound(String sourceRowId) {
+        return new ProfileFileException(
+                HttpStatus.NOT_FOUND,
+                "SOURCE_ROW_NOT_FOUND",
+                "원본 파일 행 정보를 찾을 수 없습니다: " + sourceRowId
+        );
+    }
 }
