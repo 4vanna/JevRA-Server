@@ -3,6 +3,7 @@ package com.jevra.server.standard;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
@@ -207,7 +208,10 @@ class ProjectOfficialRelationsApiTests {
                 .andExpect(jsonPath("$.code").value("SEED_RELATION_IMMUTABLE"));
 
         // 4) HR_CONFIRMED 근거 철회 (CLIENT, DOMAIN -> 그래프 재동기화 예약 + 훅 호출, SKILL -> 미호출)
+        // 여기서는 철회가 작업을 PENDING으로 예약하는지만 본다. 테스트 설정은 그래프 동기화가 꺼져 있어
+        // 실제 훅이 돌면 FAILED로 바꾸므로 막아 둔다. 실제 반영은 ProjectOfficialRelationsGraphSyncTests가 확인한다.
         reset(confirmedCareerHook);
+        doNothing().when(confirmedCareerHook).onCareerConfirmed(any());
         String beforeVersion = standardEntityRepository.currentCatalogVersion();
 
         mockMvc.perform(delete("/api/v1/projects/{projectId}/official-relations/CLIENT/{id}", projectId, hrClientRelId)
