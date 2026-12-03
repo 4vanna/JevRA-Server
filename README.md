@@ -176,6 +176,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | 메서드 | 경로 | 파라미터 | 설명 |
 |---|---|---|---|
 | GET | /api/v1/graph | `centerNodeId`, `depth`(1~2, 기본 1), `limitNodes`(1~10, 기본 10), `limitEdges`(1~200, 기본 100), `nodeTypes` | 그래프 조회. 한도 때문에 일부만 반환하면 `truncated`가 `true` |
+| GET | /api/v1/graph/overview | `nodeTypes`, `includeIsolated`(기본 `false`) | 인재 분석 첫 화면의 점 구름. 노드 수 제한 없이 노드마다 `id`, `type`, `label`, `degree`(서로 다른 이웃 수)를 연결 많은 순으로, 종류별 개수를 `countsByType`으로 반환. 기본값에서는 관계가 없는 노드를 뺌 |
 | GET | /api/v1/graph/nodes/{nodeId} | - | 노드 상세와 종류별 이웃 수(`neighborCounts`) |
 | GET | /api/v1/graph/nodes/{nodeId}/neighbors | `types`, `limit`(1~10, 기본 10), `cursor` | 이웃 확장. `nextCursor`를 `cursor`로 보내 이어서 조회하고, `null`이면 끝 |
 

@@ -53,8 +53,8 @@ class GraphSearchRepositoryTests {
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
 
-        for (String path : new String[] {"/api/v1/graph", "/api/v1/graph/nodes/EMPLOYEE:V001",
-                "/api/v1/graph/nodes/EMPLOYEE:V001/neighbors"}) {
+        for (String path : new String[] {"/api/v1/graph", "/api/v1/graph/overview",
+                "/api/v1/graph/nodes/EMPLOYEE:V001", "/api/v1/graph/nodes/EMPLOYEE:V001/neighbors"}) {
             mockMvc.perform(get(path))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
