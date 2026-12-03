@@ -64,7 +64,7 @@ RETURN projectId,
            MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
            WHERE (size($roleIds) = 0 OR any(roleId IN $roleIds WHERE roleId IN coalesce(participation.roles, [])))
              // 조회 범위 밖 직원은 참여자로 보여주지 않는다. $employeeIds가 null이면 전체 직원이다.
-             AND ($employeeIds IS NULL OR toString(coalesce(employee.employeeId, employee.id)) IN $employeeIds)
+             AND ($employeeIds IS NULL OR employee.employeeId IN $employeeIds)
            WITH employee, employee.employeeId AS employeeId,
                 collect(coalesce(participation.roles, [])) AS roleLists
            ORDER BY employeeId

@@ -15,8 +15,8 @@ WHERE (size($nodeTypes) = 0 OR nodeType IN $nodeTypes)
 // degree는 노드 상세의 neighborCounts처럼 서로 다른 이웃 노드 수다. 같은 프로젝트의 여러 참여 행은 한 번만 센다.
 OPTIONAL MATCH (node)--(neighbor)
 WHERE $employeeIds IS NULL
-   OR NOT (neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee)
-   OR toString(coalesce(neighbor.employeeId, neighbor.id)) IN $employeeIds
+   OR NOT neighbor:Employee
+   OR neighbor.employeeId IN $employeeIds
 WITH node, nodeType, nodeKey, count(DISTINCT neighbor) AS degree
 WHERE $includeIsolated OR degree > 0
 RETURN nodeType + ':' + nodeKey AS id,
