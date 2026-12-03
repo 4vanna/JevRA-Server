@@ -2,9 +2,15 @@ package com.jevra.server.profile;
 
 import com.jevra.server.profile.dto.DecisionItem;
 import com.jevra.server.profile.dto.DecisionListResponse;
+import com.jevra.server.profile.dto.HrDecisionListResponse;
 import com.jevra.server.profile.dto.SourceRowItem;
 import com.jevra.server.profile.dto.SourceRowListResponse;
 import com.jevra.server.standard.StandardEntityType;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Locale;
 import org.springframework.security.oauth2.jwt.Jwt;
@@ -12,9 +18,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 경력 파일 원문 행·정규화 판정 조회 서비스 (API-023, API-024).
+ * 경력 파일 원문 행·정규화 판정 조회 서비스 (API-023, API-024, API-065).
  *
- * <p>모든 조회는 {@link ProfileAccessScope}로 역할·소속별 구성원 접근 범위를 강제한다.
+ * <p>파일별 조회는 {@link ProfileAccessScope}로 역할·소속별 구성원 접근 범위를 강제하고,
+ * 전체 판정 이력 조회(API-065)는 HR 전용 컨트롤러에서 호출한다.
  */
 @Service
 public class ProfileNormalizationQueryService {
@@ -101,6 +108,48 @@ public class ProfileNormalizationQueryService {
         return new DecisionListResponse(owner.fileId(), owner.employeeId(), items, responsePage, responseSize, total);
     }
 
+    /** API-065: HR 전체 판정 이력 목록 조회 (다조건 필터 + 페이지네이션). */
+    @Transactional(readOnly = true)
+    public HrDecisionListResponse listAllDecisions(
+            DecisionStatus status,
+            String rawEntityType,
+            DecisionMethod method,
+            String employeeId,
+            String query,
+            boolean latestOnly,
+            String rawFrom,
+            String rawTo,
+            int page,
+            int size
+    ) {
+        validatePagination(page, size);
+        StandardEntityType entityType = parseOptionalEntityType(rawEntityType);
+        Instant from = parseOptionalInstant("from", rawFrom, false);
+        Instant to = parseOptionalInstant("to", rawTo, true);
+        if (from != null && to != null && from.isAfter(to)) {
+            throw ProfileFileException.badRequest(
+                    "CLIENT_VALIDATION_ERROR",
+                    "조회 시작 시각(from)은 종료 시각(to)보다 늦을 수 없습니다."
+            );
+        }
+
+        String normalizedEmployeeId = (employeeId == null || employeeId.isBlank()) ? null : employeeId.trim();
+        DecisionSearchFilter filter = new DecisionSearchFilter(
+                null,
+                normalizedEmployeeId,
+                status,
+                entityType,
+                method,
+                query,
+                latestOnly,
+                from,
+                to
+        );
+        List<DecisionItem> items = resultRepository.findDecisions(filter, page, size);
+        long total = resultRepository.countDecisions(filter);
+        return new HrDecisionListResponse(items, page, size, total);
+    }
+
     private ProfileFileRepository.FileOwnerRef requireAccessibleFile(Jwt principal, String fileId) {
         ProfileFileRepository.FileOwnerRef owner = profileFileRepository.findFileOwner(fileId)
                 .orElseThrow(() -> ProfileFileException.notFound(fileId));
@@ -119,6 +168,29 @@ public class ProfileNormalizationQueryService {
             throw ProfileFileException.badRequest(
                     "CLIENT_VALIDATION_ERROR",
                     "size는 1 이상 " + MAX_PAGE_SIZE + " 이하이어야 합니다."
+            );
+        }
+    }
+
+    private static Instant parseOptionalInstant(String paramName, String raw, boolean endOfDayIfDateOnly) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        try {
+            return OffsetDateTime.parse(trimmed).toInstant();
+        } catch (DateTimeParseException ignored) {
+            // 날짜만 전달된 경우(YYYY-MM-DD) UTC 하루 시작/종료 시각으로 보정한다.
+        }
+        try {
+            LocalDate date = LocalDate.parse(trimmed);
+            return endOfDayIfDateOnly
+                    ? date.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().minusNanos(1_000L)
+                    : date.atStartOfDay(ZoneOffset.UTC).toInstant();
+        } catch (DateTimeParseException e) {
+            throw ProfileFileException.badRequest(
+                    "CLIENT_VALIDATION_ERROR",
+                    paramName + " 시각 형식이 올바르지 않습니다(ISO-8601 필요): " + raw
             );
         }
     }
