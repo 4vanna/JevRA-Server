@@ -15,8 +15,11 @@ import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,6 +52,9 @@ class ProfileGraphSyncApiTests {
 
     @Autowired
     JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    ProfileGraphSyncService profileGraphSyncService;
 
     @MockitoSpyBean
     ConfirmedCareerHook confirmedCareerHook;
@@ -206,9 +212,9 @@ class ProfileGraphSyncApiTests {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("GRAPH_SYNC_CONFLICT"));
 
-        // 3) 이미 SYNCED / RUNNING / SUPERSEDED 상태인 활성 확정 파일
+        // 3) FAILED가 아닌 활성 확정 파일 — 실패 재시도 API라 요청 전(NOT_REQUESTED)·대기·진행·완료·대체는 모두 409
         int version = 3;
-        for (String blockedStatus : List.of("SYNCED", "RUNNING", "SUPERSEDED")) {
+        for (String blockedStatus : List.of("NOT_REQUESTED", "PENDING", "RUNNING", "SYNCED", "SUPERSEDED")) {
             String empEach = "EMP_GSC_" + blockedStatus + "_" + tag;
             seedEmployee(empEach, "차단-" + blockedStatus);
             String fileId = seedProfileFile(empEach, version++, "COMPLETED", true, hr.id());
@@ -226,6 +232,69 @@ class ProfileGraphSyncApiTests {
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("PROFILE_FILE_NOT_FOUND"));
+    }
+
+    @Test
+    void 서버가_다시_뜨면_기동_전에_멈춘_PENDING_RUNNING_그래프_반영만_다시_실행한다() throws Exception {
+        String tag = uniqueTag();
+        User hr = createUser(Role.HR, "김인사-" + tag);
+        Instant beforeStart = Instant.now().minus(1, ChronoUnit.HOURS);
+
+        // 다시 실행할 것: 활성 확정 파일의 최신 작업이 서버가 뜨기 전부터 PENDING·RUNNING에 머문 경우
+        String pendingEmp = "EMP_GSP_" + tag;
+        seedEmployee(pendingEmp, "대기복구-" + tag);
+        String pendingFile = seedProfileFile(pendingEmp, 1, "COMPLETED", true, hr.id());
+        String pendingJob = seedJob(pendingFile, 1, "SUCCEEDED", "PENDING", 3, 2, null, beforeStart);
+
+        // 상태 갱신 시각이 없는 작업(V11 이전)도 기동 전에 멈춘 것으로 본다.
+        String runningEmp = "EMP_GSU_" + tag;
+        seedEmployee(runningEmp, "진행복구-" + tag);
+        String runningFile = seedProfileFile(runningEmp, 1, "COMPLETED", true, hr.id());
+        String runningJob = seedJob(runningFile, 1, "SUCCEEDED", "RUNNING", 2, 1, null, null);
+
+        // 다시 실행하지 않을 것 1: 이전 회차만 PENDING이고 최신 작업은 FAILED
+        String olderEmp = "EMP_GSO_" + tag;
+        seedEmployee(olderEmp, "이전회차-" + tag);
+        String olderFile = seedProfileFile(olderEmp, 1, "COMPLETED", true, hr.id());
+        seedJob(olderFile, 1, "SUCCEEDED", "PENDING", 1, 0, null, beforeStart);
+        seedJob(olderFile, 2, "SUCCEEDED", "FAILED", 2, 0, "Neo4j timeout", beforeStart);
+
+        // 다시 실행하지 않을 것 2: 활성이 아닌 파일
+        String inactiveEmp = "EMP_GSI_" + tag;
+        seedEmployee(inactiveEmp, "비활성-" + tag);
+        String inactiveFile = seedProfileFile(inactiveEmp, 1, "COMPLETED", false, hr.id());
+        seedJob(inactiveFile, 1, "SUCCEEDED", "PENDING", 1, 0, null, beforeStart);
+
+        // 다시 실행하지 않을 것 3: 서버가 뜬 뒤에 대기열에 오른 작업 (이 서버가 처리한다)
+        String freshEmp = "EMP_GSF_" + tag;
+        seedEmployee(freshEmp, "기동후-" + tag);
+        String freshFile = seedProfileFile(freshEmp, 1, "COMPLETED", true, hr.id());
+        seedJob(freshFile, 1, "SUCCEEDED", "PENDING", 1, 0, null, Instant.now());
+
+        Set<String> seeded = Set.of(pendingFile, runningFile, olderFile, inactiveFile, freshFile);
+        assertThat(profileGraphSyncService.findInterruptedSyncs().stream()
+                .filter(event -> seeded.contains(event.fileId()))
+                .toList())
+                .containsExactlyInAnyOrder(
+                        new ConfirmedCareerHook.ConfirmedCareerEvent(pendingFile, pendingEmp, pendingJob, 3),
+                        new ConfirmedCareerHook.ConfirmedCareerEvent(runningFile, runningEmp, runningJob, 2)
+                );
+
+        CountDownLatch latch = new CountDownLatch(2);
+        List<String> recovered = new CopyOnWriteArrayList<>();
+        doAnswer(invocation -> {
+            ConfirmedCareerHook.ConfirmedCareerEvent event = invocation.getArgument(0);
+            if (seeded.contains(event.fileId())) {
+                recovered.add(event.fileId());
+                latch.countDown();
+            }
+            return null;
+        }).when(confirmedCareerHook).onCareerConfirmed(any(ConfirmedCareerHook.ConfirmedCareerEvent.class));
+
+        profileGraphSyncService.onApplicationReady();
+
+        assertThat(latch.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(recovered).containsExactlyInAnyOrder(pendingFile, runningFile);
     }
 
     private User createUser(Role role, String name) {
