@@ -1,5 +1,6 @@
 package com.jevra.server.standard;
 
+import com.jevra.server.review.ConfirmedCareerHook;
 import com.jevra.server.standard.dto.ProjectOfficialRelationsResponse;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -7,6 +8,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,21 +21,26 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class ProjectOfficialRelationService {
 
+    private static final Logger log = LoggerFactory.getLogger(ProjectOfficialRelationService.class);
+
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactionTemplate;
     private final StandardEntityRepository standardEntityRepository;
     private final AiStandardsRefreshClient aiStandardsRefreshClient;
+    private final ConfirmedCareerHook confirmedCareerHook;
 
     public ProjectOfficialRelationService(
             JdbcClient jdbcClient,
             TransactionTemplate transactionTemplate,
             StandardEntityRepository standardEntityRepository,
-            AiStandardsRefreshClient aiStandardsRefreshClient
+            AiStandardsRefreshClient aiStandardsRefreshClient,
+            ConfirmedCareerHook confirmedCareerHook
     ) {
         this.jdbcClient = jdbcClient;
         this.transactionTemplate = transactionTemplate;
         this.standardEntityRepository = standardEntityRepository;
         this.aiStandardsRefreshClient = aiStandardsRefreshClient;
+        this.confirmedCareerHook = confirmedCareerHook;
     }
 
     /** API-015: 프로젝트별 활성 공식 고객사·도메인·기술 조회 (중복 제거 + 출처 병합). */
@@ -62,8 +70,9 @@ public class ProjectOfficialRelationService {
     /**
      * API-016: HR 승인 공식 관계 근거 1건 철회({@code is_active = FALSE}).
      *
-     * <p>{@code SEED} 출처 근거는 {@code 403}으로 차단하고, 철회 커밋 후 {@code catalog_version} 갱신 및
-     * AI 표준 갱신 통지(AI-005)를 비동기로 예약한다.
+     * <p>{@code SEED} 출처 근거는 {@code 403}으로 차단하고, 철회 커밋 후 {@code catalog_version} 갱신,
+     * AI 표준 갱신 통지(AI-005), 그리고 {@code CLIENT}/{@code DOMAIN} 철회 시 해당 프로젝트 참여 직원의
+     * CareerGraph 재동기화를 실행한다.
      */
     public void revokeOfficialRelation(String projectId, String relationTypeRaw, String relationIdRaw) {
         String pid = trimToNull(projectId);
@@ -73,7 +82,7 @@ public class ProjectOfficialRelationService {
         RelationType relationType = parseRelationType(relationTypeRaw);
         long relationId = parseRelationId(relationIdRaw);
 
-        String newCatalogVersion = transactionTemplate.execute(tx -> {
+        RevokeCommitResult commitResult = transactionTemplate.execute(tx -> {
             LockedRelationRow row = jdbcClient.sql(
                             "SELECT id, project_id, source, is_active FROM "
                                     + relationType.tableName()
@@ -109,12 +118,77 @@ public class ProjectOfficialRelationService {
                     .param(relationId)
                     .update();
 
-            return standardEntityRepository.bumpCatalogVersion();
+            String newCatalogVersion = standardEntityRepository.bumpCatalogVersion();
+            List<ConfirmedCareerHook.ConfirmedCareerEvent> graphSyncEvents = relationType.affectsCareerGraph()
+                    ? markAffectedParticipantFilesGraphSyncPending(pid)
+                    : List.of();
+            return new RevokeCommitResult(newCatalogVersion, graphSyncEvents);
         });
 
-        if (newCatalogVersion != null) {
-            aiStandardsRefreshClient.notifyRefresh(newCatalogVersion);
+        if (commitResult == null) {
+            return;
         }
+        if (commitResult.catalogVersion() != null) {
+            aiStandardsRefreshClient.notifyRefresh(commitResult.catalogVersion());
+        }
+        for (ConfirmedCareerHook.ConfirmedCareerEvent event : commitResult.graphSyncEvents()) {
+            try {
+                confirmedCareerHook.onCareerConfirmed(event);
+            } catch (RuntimeException e) {
+                log.warn("프로젝트 공식 관계 철회 후 그래프 동기화 실패 — PostgreSQL 철회는 유지됨 "
+                                + "(projectId={}, fileId={}, employeeId={}, reason={})",
+                        pid, event.fileId(), event.employeeId(), e.getMessage());
+            }
+        }
+    }
+
+    private List<ConfirmedCareerHook.ConfirmedCareerEvent> markAffectedParticipantFilesGraphSyncPending(String projectId) {
+        List<ActiveParticipantFile> files = jdbcClient.sql("""
+                SELECT DISTINCT pf.id AS file_id, pf.employee_id
+                FROM participation p
+                JOIN profile_file pf ON pf.employee_id = p.employee_id
+                WHERE p.project_id = ?
+                  AND p.is_active = TRUE
+                  AND p.relation_type IN ('DIRECT', 'COLLABORATION')
+                  AND pf.is_active = TRUE
+                  AND pf.status = 'COMPLETED'
+                ORDER BY pf.employee_id ASC, pf.id ASC
+                """)
+                .param(projectId)
+                .query((rs, rowNum) -> new ActiveParticipantFile(
+                        rs.getString("file_id"),
+                        rs.getString("employee_id")
+                ))
+                .list();
+
+        List<ConfirmedCareerHook.ConfirmedCareerEvent> events = new ArrayList<>(files.size());
+        for (ActiveParticipantFile file : files) {
+            LatestJobRef latestJob = jdbcClient.sql("""
+                    UPDATE processing_job
+                    SET graph_sync_status = 'PENDING',
+                        graph_target_revision = graph_target_revision + 1
+                    WHERE id = (
+                        SELECT id
+                        FROM processing_job
+                        WHERE file_id = ?
+                        ORDER BY attempt DESC
+                        LIMIT 1
+                    )
+                    RETURNING id, graph_target_revision
+                    """)
+                    .param(file.fileId())
+                    .query((rs, rowNum) -> new LatestJobRef(rs.getString("id"), rs.getInt("graph_target_revision")))
+                    .optional()
+                    .orElse(null);
+
+            events.add(new ConfirmedCareerHook.ConfirmedCareerEvent(
+                    file.fileId(),
+                    file.employeeId(),
+                    latestJob == null ? null : latestJob.jobId(),
+                    latestJob == null ? 1 : latestJob.targetRevision()
+            ));
+        }
+        return events;
     }
 
     private List<ProjectOfficialRelationsResponse.ClientRelation> loadClients(String projectId) {
@@ -302,22 +376,40 @@ public class ProjectOfficialRelationService {
     }
 
     private enum RelationType {
-        CLIENT("project_client"),
-        DOMAIN("project_domain"),
-        SKILL("project_skill");
+        CLIENT("project_client", true),
+        DOMAIN("project_domain", true),
+        SKILL("project_skill", false);
 
         private final String tableName;
+        private final boolean affectsCareerGraph;
 
-        RelationType(String tableName) {
+        RelationType(String tableName, boolean affectsCareerGraph) {
             this.tableName = tableName;
+            this.affectsCareerGraph = affectsCareerGraph;
         }
 
         private String tableName() {
             return tableName;
         }
+
+        private boolean affectsCareerGraph() {
+            return affectsCareerGraph;
+        }
     }
 
     private record LockedRelationRow(long id, String projectId, String source, boolean isActive) {
+    }
+
+    private record RevokeCommitResult(
+            String catalogVersion,
+            List<ConfirmedCareerHook.ConfirmedCareerEvent> graphSyncEvents
+    ) {
+    }
+
+    private record ActiveParticipantFile(String fileId, String employeeId) {
+    }
+
+    private record LatestJobRef(String jobId, int targetRevision) {
     }
 
     private static final class ClientAccumulator {

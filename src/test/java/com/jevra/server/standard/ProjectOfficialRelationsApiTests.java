@@ -1,7 +1,11 @@
 package com.jevra.server.standard;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -10,6 +14,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.auth.AccessTokenIssuer;
+import com.jevra.server.review.ConfirmedCareerHook;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
@@ -52,6 +57,9 @@ class ProjectOfficialRelationsApiTests {
 
     @MockitoSpyBean
     AiStandardsRefreshClient aiStandardsRefreshClient;
+
+    @MockitoSpyBean
+    ConfirmedCareerHook confirmedCareerHook;
 
     @Test
     void 미인증은_401이고_비_HR_역할은_조회만_가능하며_철회는_403으로_차단된다() throws Exception {
@@ -148,6 +156,7 @@ class ProjectOfficialRelationsApiTests {
         String empId = "E_RV_" + tag;
         seedEmployee(empId, "철회직원-" + tag);
         String fileId = seedProfileFile(empId, hr.id());
+        String jobId = seedProcessingJob(fileId, "SYNCED", 1);
         String rowId = seedSourceRow(fileId, empId, 15);
 
         String projectId = seedProject("철회대상프로젝트-" + tag);
@@ -155,6 +164,9 @@ class ProjectOfficialRelationsApiTests {
         String clientId = seedClient("철회고객-" + tag);
         String domainId = seedDomain("철회도메인-" + tag);
         String skillId = seedSkill("철회기술-" + tag);
+
+        String partDecId = seedApprovedDecision(rowId, "project", 0, "철회대상프로젝트", "PROJECT", projectId, null, null, hr.id());
+        seedParticipation(empId, projectId, rowId, partDecId, fileId);
 
         long seedClientRelId = seedProjectClientSeed(projectId, clientId, "FINAL_CUSTOMER", true);
         String clientDecId = seedApprovedDecision(rowId, "client", 0, "철회고객", "CLIENT", clientId, projectId, "FINAL_CUSTOMER", hr.id());
@@ -194,7 +206,8 @@ class ProjectOfficialRelationsApiTests {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("SEED_RELATION_IMMUTABLE"));
 
-        // 4) HR_CONFIRMED 근거 철회 (CLIENT, DOMAIN, SKILL) -> 204 + catalog_version 갱신 + AI 통지
+        // 4) HR_CONFIRMED 근거 철회 (CLIENT, DOMAIN -> 그래프 재동기화 예약 + 훅 호출, SKILL -> 미호출)
+        reset(confirmedCareerHook);
         String beforeVersion = standardEntityRepository.currentCatalogVersion();
 
         mockMvc.perform(delete("/api/v1/projects/{projectId}/official-relations/CLIENT/{id}", projectId, hrClientRelId)
@@ -203,9 +216,20 @@ class ProjectOfficialRelationsApiTests {
         mockMvc.perform(delete("/api/v1/projects/{projectId}/official-relations/DOMAIN/{id}", projectId, hrDomainRelId)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isNoContent());
+
+        verify(confirmedCareerHook, times(2)).onCareerConfirmed(any());
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT graph_sync_status FROM processing_job WHERE id = ?", String.class, jobId))
+                .isEqualTo("PENDING");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT graph_target_revision FROM processing_job WHERE id = ?", Integer.class, jobId))
+                .isEqualTo(3);
+
+        reset(confirmedCareerHook);
         mockMvc.perform(delete("/api/v1/projects/{projectId}/official-relations/SKILL/{id}", projectId, hrSkillRelId)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isNoContent());
+        verify(confirmedCareerHook, never()).onCareerConfirmed(any());
 
         String afterVersion = standardEntityRepository.currentCatalogVersion();
         assertThat(afterVersion).isNotEqualTo(beforeVersion);
@@ -268,6 +292,36 @@ class ProjectOfficialRelationsApiTests {
                 rowId, fileId, empId, line
         );
         return rowId;
+    }
+
+    private String seedProcessingJob(String fileId, String graphSyncStatus, int graphTargetRevision) {
+        String jobId = "job-" + UUID.randomUUID().toString().substring(0, 12);
+        jdbcTemplate.update("""
+                INSERT INTO processing_job (
+                    id, file_id, attempt, status, graph_sync_status, graph_target_revision, deadline_at
+                )
+                VALUES (?, ?, 1, 'SUCCEEDED', ?, ?, NOW() + INTERVAL '10 minutes')
+                """, jobId, fileId, graphSyncStatus, graphTargetRevision);
+        return jobId;
+    }
+
+    private void seedParticipation(
+            String empId,
+            String projectId,
+            String sourceRowId,
+            String decisionId,
+            String sourceFileId
+    ) {
+        jdbcTemplate.update("""
+                INSERT INTO participation (
+                    id, employee_id, project_id, start_date, end_date, is_ongoing,
+                    relation_type, source_row_id, decision_id, source_file_id, is_active
+                )
+                VALUES (?, ?, ?, DATE '2025-01-01', DATE '2025-12-31', FALSE, 'DIRECT', ?, ?, ?, TRUE)
+                """,
+                "part-" + UUID.randomUUID().toString().substring(0, 12),
+                empId, projectId, sourceRowId, decisionId, sourceFileId
+        );
     }
 
     private String seedProject(String name) {
