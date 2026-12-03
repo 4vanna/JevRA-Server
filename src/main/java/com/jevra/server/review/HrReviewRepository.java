@@ -709,6 +709,13 @@ public class HrReviewRepository {
         return count == null ? 0L : count;
     }
 
+    public Optional<String> findReviewClusterIdByDecisionId(String decisionId) {
+        return jdbcClient.sql("SELECT review_cluster_id FROM decision_log WHERE id = ?")
+                .param(decisionId)
+                .query(String.class)
+                .optional();
+    }
+
     public long countConfirmedInCluster(String clusterId) {
         Long count = jdbcClient.sql("""
                 SELECT COUNT(*)
@@ -721,6 +728,23 @@ public class HrReviewRepository {
                 .query(Long.class)
                 .single();
         return count == null ? 0L : count;
+    }
+
+    public String findRepresentativeConfirmedStandardId(String clusterId) {
+        return jdbcClient.sql("""
+                SELECT standard_id
+                FROM decision_log
+                WHERE review_cluster_id = ?
+                  AND is_latest = TRUE
+                  AND status = 'HR_CONFIRMED'
+                  AND standard_id IS NOT NULL
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+                """)
+                .param(clusterId)
+                .query(String.class)
+                .optional()
+                .orElse(null);
     }
 
     // =========================================================

@@ -9,6 +9,7 @@ import com.jevra.server.user.admin.UserAdminException;
 import java.util.Map;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
+import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -114,6 +115,29 @@ public class ApiExceptionHandler {
                 .map(error -> error.getField() + ": " + error.getDefaultMessage())
                 .orElse("요청 값이 올바르지 않습니다.");
         return problem(HttpStatus.BAD_REQUEST, "CLIENT_VALIDATION_ERROR", detail, Map.of());
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ProblemDetail handleMessageNotReadable(HttpMessageNotReadableException e) {
+        Throwable cursor = e.getCause();
+        while (cursor != null) {
+            if (cursor instanceof ReviewException re) {
+                return handleReview(re);
+            }
+            if (cursor instanceof ProfileFileException pfe) {
+                return handleProfileFile(pfe);
+            }
+            if (cursor instanceof StandardEntityException see) {
+                return handleStandardEntity(see);
+            }
+            cursor = cursor.getCause();
+        }
+        return problem(
+                HttpStatus.BAD_REQUEST,
+                "CLIENT_VALIDATION_ERROR",
+                "요청 본문 형식이 올바르지 않습니다.",
+                Map.of()
+        );
     }
 
     private static ProblemDetail problem(

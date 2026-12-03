@@ -532,6 +532,8 @@ public class ConfirmedCareerProjector {
                   AND is_active = TRUE
                 """)
                 .param(employeeId).update();
+        jdbcClient.sql("DELETE FROM profile_career WHERE employee_id = ? AND source_file_id IS NOT NULL")
+                .param(employeeId).update();
     }
 
     /**
@@ -556,6 +558,8 @@ public class ConfirmedCareerProjector {
         jdbcClient.sql("UPDATE employee_assignment_item SET is_active = FALSE WHERE source_file_id = ? AND is_active = TRUE")
                 .param(fileId).update();
         jdbcClient.sql("UPDATE organization_membership SET is_active = FALSE WHERE source_file_id = ? AND is_active = TRUE")
+                .param(fileId).update();
+        jdbcClient.sql("DELETE FROM profile_career WHERE source_file_id = ?")
                 .param(fileId).update();
     }
 

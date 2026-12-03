@@ -8,8 +8,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.ai.AiNormalizeClient;
+import com.jevra.server.ai.AiNormalizeProperties;
+import com.jevra.server.ai.AiNormalizeResult;
+import com.jevra.server.ai.dto.AiNormalizeResponse;
 import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph;
+import com.jevra.server.profile.ProfileAutoCompletionHandler;
+import com.jevra.server.profile.ProfileFileRepository;
+import com.jevra.server.profile.ProfileNormalizationResultHandler;
+import com.jevra.server.profile.ProfileNormalizationService;
+import com.jevra.server.profile.storage.ProfileFileStorage;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
@@ -17,6 +26,7 @@ import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -149,6 +159,21 @@ class HrReviewApiTests {
 
     @Autowired
     ConfirmedCareerGraphBuilder graphBuilder;
+
+    @Autowired
+    ProfileFileRepository profileFileRepository;
+
+    @Autowired
+    ProfileFileStorage profileFileStorage;
+
+    @Autowired
+    org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
+    @Autowired
+    org.springframework.beans.factory.ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider;
+
+    @Autowired
+    org.springframework.beans.factory.ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider;
 
     @BeforeEach
     void resetState() {
@@ -858,6 +883,268 @@ class HrReviewApiTests {
         assertThat(jdbcTemplate.queryForObject(
                 "SELECT is_active FROM project_skill WHERE decision_id = ?", Boolean.class, skillNewDecId))
                 .isTrue();
+    }
+
+    @Test
+    void 검토대기_0건_자동확정_파일도_확정경력투영과_56훅이_자동_실행된다() throws Exception {
+        String suffix = uniqueTag();
+        String empId = seedEmployee("자동확정-" + suffix);
+        String projectId = seedProject("자동확정프로젝트-" + suffix);
+        String skillId = seedSkill("Kotlin-" + suffix);
+
+        String fileId = "pf-auto-" + UUID.randomUUID();
+        String storagePath = profileFileStorage.save(
+                empId, fileId, ("# 자동확정 " + suffix).getBytes(StandardCharsets.UTF_8));
+        long uploaderId = userRepository.insert(
+                "uploader-auto-" + suffix + "@sk.com", "hash", "업로더", Role.HR, null).id();
+        String sha256 = (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", "");
+        jdbcTemplate.update("""
+                INSERT INTO profile_file (
+                    id, employee_id, input_kind, file_name, storage_path,
+                    sha256, version, status, is_active, uploaded_by
+                )
+                VALUES (?, ?, 'MARKDOWN', 'profile.md', ?, ?, 1, 'QUEUED', FALSE, ?)
+                """, fileId, empId, storagePath, sha256, uploaderId);
+
+        String jobId = "job-auto-" + UUID.randomUUID();
+        jdbcTemplate.update("""
+                INSERT INTO processing_job (id, file_id, attempt, status, graph_sync_status, deadline_at)
+                VALUES (?, ?, 1, 'QUEUED', 'NOT_REQUESTED', NOW() + INTERVAL '15 minutes')
+                """, jobId, fileId);
+
+        String aiResponseJson = """
+                {
+                  "fileId": "%1$s",
+                  "memberId": "%2$s",
+                  "standardVersion": "v1",
+                  "preprocessed": {
+                    "sourceRows": [
+                      {
+                        "rowId": "%1$s:1",
+                        "line": 1,
+                        "section": "profile_career",
+                        "cells": {"total_years": "6.5", "tenure_years": "2.5"}
+                      },
+                      {
+                        "rowId": "%1$s:10",
+                        "line": 10,
+                        "section": "project",
+                        "subsection": "수행이력",
+                        "cells": {"period": "2024.01 ~ 2024.12", "achievement": "자동확정 검증"}
+                      }
+                    ],
+                    "mentions": []
+                  },
+                  "normalized": {
+                    "summary": {"AUTO": 2, "HR": 0, "EXCLUDED": 0},
+                    "mentions": [
+                      {
+                        "mentionId": "%1$s:10:project:0",
+                        "rowId": "%1$s:10",
+                        "type": "PROJECT",
+                        "sourceField": "project",
+                        "fragmentIndex": 0,
+                        "raw": "자동확정프로젝트",
+                        "status": "AUTO",
+                        "standardId": "%3$s",
+                        "standardName": "자동확정프로젝트-%5$s",
+                        "suggestions": [],
+                        "confidence": 0.99,
+                        "by": "rule",
+                        "modelVersion": "test-1.0"
+                      },
+                      {
+                        "mentionId": "%1$s:10:skill:0",
+                        "rowId": "%1$s:10",
+                        "type": "SKILL",
+                        "sourceField": "skill",
+                        "fragmentIndex": 0,
+                        "raw": "Kotlin",
+                        "status": "AUTO",
+                        "standardId": "%4$s",
+                        "standardName": "Kotlin-%5$s",
+                        "suggestions": [],
+                        "confidence": 0.98,
+                        "by": "alias",
+                        "modelVersion": "test-1.0"
+                      }
+                    ]
+                  }
+                }
+                """.formatted(fileId, empId, projectId, skillId, suffix);
+
+        AiNormalizeResponse parsed = objectMapper.readValue(aiResponseJson, AiNormalizeResponse.class);
+        AiNormalizeClient stubAiClient = req -> new AiNormalizeResult(parsed, "0".repeat(64));
+        AiNormalizeProperties props = new AiNormalizeProperties(
+                "mock", Duration.ofSeconds(2), Duration.ofSeconds(5),
+                0, Duration.ofMillis(10), 1, 4, "auto", Duration.ZERO
+        );
+        ProfileNormalizationService svc = new ProfileNormalizationService(
+                profileFileRepository,
+                profileFileStorage,
+                stubAiClient,
+                props,
+                transactionTemplate,
+                resultHandlerProvider,
+                autoCompletionHandlerProvider
+        );
+
+        try {
+            svc.enqueue(fileId, jobId);
+
+            long deadline = System.currentTimeMillis() + 5_000L;
+            while (System.currentTimeMillis() < deadline && HOOK_EVENTS.isEmpty()) {
+                Thread.sleep(25L);
+            }
+
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT status FROM profile_file WHERE id = ?", String.class, fileId))
+                    .isEqualTo("COMPLETED");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT is_active FROM profile_file WHERE id = ?", Boolean.class, fileId))
+                    .isTrue();
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT graph_sync_status FROM processing_job WHERE id = ?", String.class, jobId))
+                    .isEqualTo("PENDING");
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT total_years FROM profile_career WHERE employee_id = ?", Double.class, empId))
+                    .isEqualTo(6.5);
+            assertThat(jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM participation WHERE employee_id = ? AND project_id = ? AND is_active = TRUE",
+                    Integer.class, empId, projectId)).isEqualTo(1);
+            assertThat(jdbcTemplate.queryForObject("""
+                    SELECT COUNT(*)
+                    FROM participation_skill ps
+                    JOIN participation p ON p.id = ps.participation_id
+                    WHERE p.employee_id = ? AND ps.skill_id = ?
+                    """, Integer.class, empId, skillId)).isEqualTo(1);
+            assertThat(HOOK_EVENTS).hasSize(1);
+            assertThat(HOOK_EVENTS.get(0).fileId()).isEqualTo(fileId);
+            assertThat(HOOK_EVENTS.get(0).employeeId()).isEqualTo(empId);
+        } finally {
+            svc.shutdown();
+        }
+    }
+
+    @Test
+    void 묶음_2번째_판정_철회시_묶음별칭과_profile_career가_정리되고_혼합종결시_대표표준ID와_잘못된action_코드가_유지된다() throws Exception {
+        String hrToken = bearerFor(Role.HR, null);
+        String suffix = uniqueTag();
+
+        String skillId = seedSkill("GraphQL-" + suffix);
+        String emp1 = seedEmployee("철회일-" + suffix);
+        String emp2 = seedEmployee("철회이-" + suffix);
+        String file1 = seedProfileFile(emp1, 1, "REVIEW_REQUIRED");
+        String job1 = seedProcessingJob(file1);
+        String file2 = seedProfileFile(emp2, 1, "REVIEW_REQUIRED");
+        String job2 = seedProcessingJob(file2);
+
+        seedSourceRow(file1, emp1, 1, "profile_career", null,
+                "{\"total_years\":\"7.0\",\"tenure_years\":\"2.0\"}");
+        String row1 = seedSourceRow(file1, emp1, 10, "project", null, "{}");
+        seedSourceRow(file2, emp2, 1, "profile_career", null,
+                "{\"total_years\":\"4.0\",\"tenure_years\":\"1.0\"}");
+        String row2 = seedSourceRow(file2, emp2, 10, "project", null, "{}");
+
+        String clusterKey = "gql" + suffix.toLowerCase();
+        String clusterId = seedCluster("SKILL", clusterKey, "GQL-" + suffix, 2, 2);
+        String dec1 = seedDecision(job1, row1, clusterId, "m-gql1-" + suffix, "skill", 0,
+                "GQL-" + suffix, "SKILL", null, "REVIEW_REQUIRED", "LOW_CONFIDENCE", "0.7000", "[]", null);
+        String dec2 = seedDecision(job2, row2, clusterId, "m-gql2-" + suffix, "skill", 0,
+                "gql-" + suffix, "SKILL", null, "REVIEW_REQUIRED", "LOW_CONFIDENCE", "0.7000", "[]", null);
+
+        // 1) 잘못된 action 요청 시 400 + INVALID_REVIEW_ACTION 유지 검증
+        mockMvc.perform(post("/api/v1/review-clusters/{clusterId}/resolve", clusterId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"BOGUS_ACTION\",\"expectedVersion\":1}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REVIEW_ACTION"));
+
+        mockMvc.perform(post("/api/v1/decisions/{decisionId}/reviews", dec1)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"BOGUS_ACTION\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REVIEW_ACTION"));
+
+        // 2) 묶음 일괄 APPROVE -> 두 파일 모두 COMPLETED + profile_career 생성 + 묶음 별칭 1건 생성
+        MvcResult resolveRes = mockMvc.perform(post("/api/v1/review-clusters/{clusterId}/resolve", clusterId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"action":"APPROVE","standardId":"%s","expectedVersion":1}
+                                """.formatted(skillId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.completedFileIds.length()").value(2))
+                .andReturn();
+        String aliasId = JsonPath.read(resolveRes.getResponse().getContentAsString(), "$.aliasId");
+
+        // 묶음의 2번째 판정(별칭의 decision_id와 다른 판정)의 최신 ID 조회
+        String aliasDecisionId = jdbcTemplate.queryForObject(
+                "SELECT decision_id FROM entity_alias WHERE id = ?", String.class, aliasId);
+        String secondLatestDecisionId = jdbcTemplate.queryForObject("""
+                SELECT id
+                FROM decision_log
+                WHERE review_cluster_id = ?
+                  AND is_latest = TRUE
+                  AND id <> ?
+                LIMIT 1
+                """, String.class, clusterId, aliasDecisionId);
+        String secondFileId = jdbcTemplate.queryForObject("""
+                SELECT sr.file_id
+                FROM decision_log dl
+                JOIN source_row sr ON sr.id = dl.source_row_id
+                WHERE dl.id = ?
+                """, String.class, secondLatestDecisionId);
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM profile_career WHERE source_file_id = ?", Integer.class, secondFileId))
+                .isEqualTo(1);
+
+        // 3) 2번째 판정을 WITHDRAW -> 묶음 별칭(cluster_id) 비활성화 + catalogVersion 갱신 + profile_career 삭제
+        mockMvc.perform(post("/api/v1/decisions/{decisionId}/reviews", secondLatestDecisionId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"WITHDRAW\",\"reason\":\"묶음 2번째 건 재검토\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REVIEW_REQUIRED"))
+                .andExpect(jsonPath("$.catalogVersion").isNotEmpty());
+
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT is_active FROM entity_alias WHERE id = ?", Boolean.class, aliasId))
+                .isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM profile_career WHERE source_file_id = ?", Integer.class, secondFileId))
+                .isEqualTo(0);
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT status FROM review_cluster WHERE id = ?", String.class, clusterId))
+                .isEqualTo("PENDING");
+
+        // 4) 다시 열린 묶음에서 해당 1건만 EXCLUDE(나머지 1건은 HR_CONFIRMED 상태)
+        //    -> 묶음 상태는 CONFIRMED, resolved_standard_id는 NULL이 아닌 skillId 유지!
+        String reopenedDecisionId = jdbcTemplate.queryForObject("""
+                SELECT id
+                FROM decision_log
+                WHERE review_cluster_id = ?
+                  AND is_latest = TRUE
+                  AND status = 'REVIEW_REQUIRED'
+                LIMIT 1
+                """, String.class, clusterId);
+
+        mockMvc.perform(post("/api/v1/decisions/{decisionId}/reviews", reopenedDecisionId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"action\":\"EXCLUDE\",\"reason\":\"해당 건만 대상 제외\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("EXCLUDED"));
+
+        Map<String, Object> clusterAfterMixed = jdbcTemplate.queryForMap(
+                "SELECT status, resolved_standard_id FROM review_cluster WHERE id = ?", clusterId);
+        assertThat(clusterAfterMixed.get("status")).isEqualTo("CONFIRMED");
+        assertThat(clusterAfterMixed.get("resolved_standard_id")).isEqualTo(skillId);
+        assertThat(dec1).isNotBlank();
+        assertThat(dec2).isNotBlank();
     }
 
     // =========================================================
