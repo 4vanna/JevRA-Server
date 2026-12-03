@@ -587,7 +587,9 @@ public class ConfirmedCareerProjector {
         return jdbcClient.sql("""
                 UPDATE processing_job
                 SET graph_sync_status = 'PENDING',
-                    graph_target_revision = graph_target_revision + 1
+                    graph_target_revision = graph_target_revision + 1,
+                    graph_sync_error = NULL,
+                    graph_sync_updated_at = NOW()
                 WHERE id = (
                     SELECT id
                     FROM processing_job

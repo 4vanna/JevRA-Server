@@ -4,6 +4,7 @@ import com.jevra.server.dto.GraphData;
 import com.jevra.server.dto.GraphNeighborsResponse;
 import com.jevra.server.dto.GraphNodeDetailResponse;
 import com.jevra.server.dto.GraphNodeType;
+import com.jevra.server.dto.GraphOverviewResponse;
 import com.jevra.server.dto.GraphRelationshipType;
 import com.jevra.server.dto.GraphResponse;
 import com.jevra.server.repository.GraphSearchRepository;
@@ -81,6 +82,29 @@ public class GraphBrowseService {
         nodes.putIfAbsent(target.id(), target);
         edges.add(edge);
         return true;
+    }
+
+    public GraphOverviewResponse overview(List<GraphNodeType> nodeTypes, boolean includeIsolated) {
+        List<String> types = nodeTypes.stream().map(Enum::name).distinct().toList();
+        List<Map<String, Object>> rows = repository.execute(Query.GRAPH_OVERVIEW, Map.of(
+                "nodeTypes", types,
+                "includeIsolated", includeIsolated));
+        var counts = new LinkedHashMap<String, Integer>();
+        for (GraphNodeType type : GraphNodeType.values()) {
+            if (types.isEmpty() || types.contains(type.name())) {
+                counts.put(type.name(), 0);
+            }
+        }
+        var nodes = new ArrayList<GraphOverviewResponse.Node>(rows.size());
+        for (var row : rows) {
+            if (row.get("id") instanceof String id && row.get("type") instanceof String type) {
+                int degree = row.get("degree") instanceof Number number ? number.intValue() : 0;
+                nodes.add(new GraphOverviewResponse.Node(id, type,
+                        row.get("label") instanceof String label ? label : id, degree));
+                counts.merge(type, 1, Integer::sum);
+            }
+        }
+        return new GraphOverviewResponse(List.copyOf(nodes), counts);
     }
 
     public GraphNodeDetailResponse detail(String nodeId) {
