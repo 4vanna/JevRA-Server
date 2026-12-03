@@ -183,6 +183,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - `nodeTypes`: `EMPLOYEE`, `PROJECT`, `SKILL`, `CLIENT`
 - `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
 - 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
+- [역할별 조회 범위](#역할별-조회-범위) 밖 직원은 노드·관계·이웃 수·`degree`에서 빠집니다. 범위 밖 직원 노드를 상세·이웃 확장·`centerNodeId`로 직접 열면 403(`AUTH_FORBIDDEN`)입니다.
 
 ## 그래프 검색 API
 
@@ -203,6 +204,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
 - 직무·직무등급·스킬셋은 직원 노드의 속성(`jobIds`, `jobGradeIds`, `skillsetIds`)으로 적재되어 검색 조건으로 쓸 수 있습니다. 노드가 아니라서 그래프 화면에는 보이지 않습니다.
 - 자격·팀은 그래프에 적재되지 않아, 이 조건이 있으면 결과가 나오지 않습니다.
+- 모든 목적에서 [역할별 조회 범위](#역할별-조회-범위) 밖 직원은 결과·그래프·랭킹 근거에 나오지 않습니다. `project_review`는 프로젝트는 그대로 보여주고 참여자에서만 빼며, 범위 밖 직원의 `employee_detail`은 빈 결과입니다. 챗봇 API도 같은 검색을 거칩니다.
 
 ## 챗봇 API
 
@@ -283,6 +285,21 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 ```
 
 허용되지 않은 역할로 호출하면 403, 토큰이 없거나 잘못되면 401을 응답합니다.
+
+### 역할별 조회 범위
+
+직원 데이터를 보여주는 프로필·그래프·검색·챗봇 API는 `ProfileAccessScope`로 같은 범위를 적용합니다 (팀 결정 11·12).
+
+| 역할 | 볼 수 있는 직원 |
+|---|---|
+| `HR`, `PM` | 전사 |
+| `TEAM_LEAD` | `team.leader_employee_id`가 본인인 팀의 현재 유효 소속(`organization_membership`의 `is_current`, `is_active`) 팀원 + 본인 |
+| `EMPLOYEE` | 본인 |
+| 역할이 없거나 모르는 역할, 직원이 연결되지 않은 팀장·직원 | 없음 |
+
+- 범위 밖 직원은 목록·그래프·근거에서 빠지고, 그 직원을 직접 열면 403입니다.
+- `employee.current_team_id`는 표시용 캐시라 범위 계산에 쓰지 않습니다.
+- 역할 4종 × 주요 API 권한은 `AccessScopeMatrixTests`에서 확인합니다.
 
 ### 역할 추가 방법
 

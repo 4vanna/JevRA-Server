@@ -6,6 +6,8 @@ import com.jevra.server.dto.GraphSearchRequest.Filters;
 import com.jevra.server.dto.GraphSearchRequest.Filters.Period;
 import com.jevra.server.dto.GraphSearchRequest.Target;
 import com.jevra.server.dto.GraphSearchResponse;
+import com.jevra.server.profile.ProfileAccessScope;
+import com.jevra.server.profile.ProfileAccessScope.Scope;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.time.LocalDate;
@@ -17,10 +19,15 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+/**
+ * 그래프 검색 ({@code POST /api/graph/search}, 챗봇 조회). 모든 목적에서 로그인 사용자의 조회 범위 밖 직원은
+ * 결과·그래프·랭킹 근거에 나오지 않는다 (HR·PM 전사, 팀장 담당 팀원과 본인, 직원 본인).
+ */
 @Service
 public class GraphSearchService {
     private static final ZoneId SEOUL = ZoneId.of("Asia/Seoul");
@@ -28,25 +35,34 @@ public class GraphSearchService {
 
     private final GraphSearchRepository repository;
     private final TeamMemberRepository teamMembers;
+    private final ProfileAccessScope accessScope;
 
-    public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers) {
+    public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers,
+                              ProfileAccessScope accessScope) {
         this.repository = repository;
         this.teamMembers = teamMembers;
+        this.accessScope = accessScope;
     }
 
-    /** @param viewer 로그인 사용자. 단기 지원은 이 사용자가 맡은 팀원 안에서만 찾는다. */
+    /**
+     * @param viewer 로그인 사용자. 이 사용자의 조회 범위 안에서만 찾는다.
+     *               단기 지원은 그중에서도 이 사용자가 맡은 팀원 안에서만 찾는다.
+     */
     public GraphSearchResponse search(GraphSearchRequest request, Viewer viewer) {
         Filters filters = request.filters() == null ? Filters.EMPTY : request.filters();
         Target target = request.target() == null ? Target.EMPTY : request.target();
         rejectInverted(filters.period(), "filters.period");
         rejectInverted(filters.availability(), "filters.availability");
+        Scope scope = accessScope.resolve(viewer);
         return switch (request.intent()) {
-            case "employee_search" -> found(withEvidence(searchEmployees(filters, target, request.resultLimit())));
-            case "similar_experience" -> found(withEvidence(searchSimilar(filters, target, request.resultLimit())));
+            case "employee_search" ->
+                    found(withEvidence(searchEmployees(scope, filters, target, request.resultLimit())));
+            case "similar_experience" ->
+                    found(withEvidence(searchSimilar(scope, filters, target, request.resultLimit())));
+            // 프로젝트는 누구나 보고, 참여자 목록에서만 범위 밖 직원을 뺀다.
             case "project_review" -> found(repository.execute(
-                    Query.PROJECT_REVIEW, conditions(filters, target, request.resultLimit())));
-            case "employee_detail" -> found(repository.execute(
-                    Query.EMPLOYEE_DETAIL, Map.of("employeeId", requiredEmployeeId(target))));
+                    Query.PROJECT_REVIEW, conditions(scope, filters, target, request.resultLimit())));
+            case "employee_detail" -> employeeDetail(scope, requiredEmployeeId(target));
             case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
             // 투입 일정, 조직, 직급 데이터가 생기면 연결한다.
             case "available_staff", "growth_check", "skill_distribution" -> GraphSearchResponse.planned();
@@ -56,6 +72,14 @@ public class GraphSearchService {
 
     private GraphSearchResponse found(List<Map<String, Object>> results) {
         return GraphSearchResponse.of(results, graph(results));
+    }
+
+    /** 범위 밖 직원은 없는 사람처럼 빈 결과로 답한다. */
+    private GraphSearchResponse employeeDetail(Scope scope, String employeeId) {
+        if (!scope.allows(employeeId)) {
+            return found(List.of());
+        }
+        return found(repository.execute(Query.EMPLOYEE_DETAIL, Map.of("employeeId", employeeId)));
     }
 
     /**
@@ -70,8 +94,8 @@ public class GraphSearchService {
         if (members.isEmpty()) {
             return GraphSearchResponse.noTeam(GraphSearchResponse.NO_TEAM_MEMBERS);
         }
-        var parameters = conditions(filters, target, limit);
-        parameters.put("employeeIds", members);
+        // 팀원은 팀장의 조회 범위 안에 있다.
+        var parameters = conditions(Scope.of(Set.copyOf(members)), filters, target, limit);
         // 시점을 말하지 않았으면 이번 달에 보낼 수 있는 사람이다.
         if (parameters.get("availableBy") == null) {
             parameters.put("availableBy", YearMonth.now(SEOUL).toString());
@@ -79,24 +103,25 @@ public class GraphSearchService {
         return found(withEvidence(repository.execute(Query.EMPLOYEE_SEARCH, parameters)));
     }
 
-    private List<Map<String, Object>> searchEmployees(Filters filters, Target target, int limit) {
-        return repository.execute(Query.EMPLOYEE_SEARCH, conditions(filters, target, limit));
+    private List<Map<String, Object>> searchEmployees(Scope scope, Filters filters, Target target, int limit) {
+        return repository.execute(Query.EMPLOYEE_SEARCH, conditions(scope, filters, target, limit));
     }
 
-    private List<Map<String, Object>> searchSimilar(Filters filters, Target target, int limit) {
+    private List<Map<String, Object>> searchSimilar(Scope scope, Filters filters, Target target, int limit) {
         if (isBlank(target.similarToProjectId())) {
-            return searchEmployees(filters, target, limit);
+            return searchEmployees(scope, filters, target, limit);
         }
         var parameters = new HashMap<String, Object>();
         parameters.put("projectId", target.similarToProjectId().strip());
         parameters.put("limit", limit);
-        // 다른 조건도 있으면 그 조건에 맞는 사람 안에서 찾는다.
+        // 다른 조건도 있으면 그 조건에 맞는 사람(이미 조회 범위 안) 안에서, 없으면 조회 범위 안에서 찾는다.
         boolean filtered = !filters.equals(Filters.EMPTY) || !isBlank(target.employeeName());
-        parameters.put("employeeIds", filtered ? employeeIds(searchEmployees(filters, target, ALL)) : null);
+        parameters.put("employeeIds", filtered
+                ? employeeIds(searchEmployees(scope, filters, target, ALL)) : scope.cypherEmployeeIds());
         return repository.execute(Query.PROJECT_RECOMMENDATION, parameters);
     }
 
-    private static Map<String, Object> conditions(Filters filters, Target target, int limit) {
+    private static Map<String, Object> conditions(Scope scope, Filters filters, Target target, int limit) {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("skillIds", ids(filters.skillIds()));
         parameters.put("memberSkillIds", ids(filters.memberSkillIds()));
@@ -117,7 +142,7 @@ public class GraphSearchService {
         parameters.put("endedBefore", filters.projectStatus() == null ? null : LocalDate.now(SEOUL).toString());
         parameters.put("employeeName", isBlank(target.employeeName()) ? null : target.employeeName().strip());
         // 조회 범위. null이면 전체 직원이다.
-        parameters.put("employeeIds", null);
+        parameters.put("employeeIds", scope.cypherEmployeeIds());
         parameters.put("limit", limit);
         return parameters;
     }
