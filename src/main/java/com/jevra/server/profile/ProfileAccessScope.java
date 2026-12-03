@@ -60,6 +60,43 @@ public class ProfileAccessScope {
         return Scope.of(allowed);
     }
 
+    /**
+     * 팀장 제출 검토(API-057~060) 권한 범위 판별.
+     *
+     * <ul>
+     *   <li>{@code HR}: 전사(팀장 본인 제출·팀장이 없는 팀 포함)</li>
+     *   <li>{@code TEAM_LEAD}: 본인이 {@code team.leader_employee_id}인 팀의 현재 활성 소속 팀원만 (본인 제외)</li>
+     *   <li>그 외({@code PM}, {@code EMPLOYEE}): {@code 403 AUTH_FORBIDDEN}</li>
+     * </ul>
+     */
+    public Scope resolveSubmissionReviewScope(Jwt jwt) {
+        Role role = extractRole(jwt);
+        String employeeId = extractEmployeeId(jwt);
+        if (role == Role.HR) {
+            return Scope.all();
+        }
+        if (role != Role.TEAM_LEAD) {
+            throw ProfileFileException.forbidden("경력 제출 검토 권한이 없습니다.");
+        }
+        if (employeeId == null) {
+            return Scope.none();
+        }
+        List<String> members = jdbcClient.sql("""
+                SELECT DISTINCT om.employee_id
+                FROM team t
+                JOIN organization_membership om
+                  ON om.team_id = t.id
+                 AND om.is_current = TRUE
+                 AND om.is_active = TRUE
+                WHERE t.leader_employee_id = ?
+                  AND om.employee_id <> ?
+                """)
+                .params(employeeId, employeeId)
+                .query(String.class)
+                .list();
+        return Scope.of(new LinkedHashSet<>(members));
+    }
+
     public static Role extractRole(Jwt jwt) {
         String raw = jwt.getClaimAsString("role");
         if (raw == null || raw.isBlank()) {
