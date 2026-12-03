@@ -1,6 +1,10 @@
 package com.jevra.server.review;
 
+import com.jevra.server.profile.DecisionMethod;
+import com.jevra.server.profile.DecisionStatus;
+import com.jevra.server.profile.ProfileNormalizationQueryService;
 import com.jevra.server.profile.ReviewClusterStatus;
+import com.jevra.server.profile.dto.HrDecisionListResponse;
 import com.jevra.server.review.dto.DecisionDetailResponse;
 import com.jevra.server.review.dto.DecisionHistoryResponse;
 import com.jevra.server.review.dto.PendingReviewListResponse;
@@ -22,7 +26,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * HR 정규화 묶음 검토·확정 및 개별 판정 검토·이력 조회 API (#65, JEV-135).
+ * HR 정규화 묶음 검토·확정 및 개별 판정 검토·이력·전체 목록 조회 API (#65 JEV-135, #83 JEV-160).
  *
  * <p>모든 엔드포인트는 {@code ROLE_HR} 전용이며 비 HR 역할({@code PM}, {@code TEAM_LEAD}, {@code EMPLOYEE})은
  * {@code 403 Forbidden}으로 차단된다.
@@ -33,9 +37,14 @@ import org.springframework.web.bind.annotation.RestController;
 public class HrReviewController {
 
     private final HrReviewService reviewService;
+    private final ProfileNormalizationQueryService normalizationQueryService;
 
-    public HrReviewController(HrReviewService reviewService) {
+    public HrReviewController(
+            HrReviewService reviewService,
+            ProfileNormalizationQueryService normalizationQueryService
+    ) {
         this.reviewService = reviewService;
+        this.normalizationQueryService = normalizationQueryService;
     }
 
     /** API-027: 묶음 검토 목록 조회 (유형·상태·검색어 필터 + 상태별 건수 요약 포함). */
@@ -77,6 +86,25 @@ public class HrReviewController {
             @RequestParam(defaultValue = "20") int size
     ) {
         return reviewService.listPendingReviews(entityType, hrReason, employeeId, fileId, page, size);
+    }
+
+    /** API-065: HR 전체 판정 이력 목록 조회 (다조건 필터 + 페이지네이션). */
+    @GetMapping("/decisions")
+    public HrDecisionListResponse listDecisions(
+            @RequestParam(required = false) DecisionStatus status,
+            @RequestParam(required = false) String entityType,
+            @RequestParam(required = false) DecisionMethod method,
+            @RequestParam(required = false) String employeeId,
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "true") boolean latestOnly,
+            @RequestParam(required = false) String from,
+            @RequestParam(required = false) String to,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        return normalizationQueryService.listAllDecisions(
+                status, entityType, method, employeeId, q, latestOnly, from, to, page, size
+        );
     }
 
     /** 개별 판정 상세 조회. */
