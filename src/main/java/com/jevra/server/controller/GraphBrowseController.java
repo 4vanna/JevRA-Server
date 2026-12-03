@@ -4,6 +4,7 @@ import com.jevra.server.dto.GraphData;
 import com.jevra.server.dto.GraphNeighborsResponse;
 import com.jevra.server.dto.GraphNodeDetailResponse;
 import com.jevra.server.dto.GraphNodeType;
+import com.jevra.server.dto.GraphOverviewResponse;
 import com.jevra.server.dto.GraphRelationshipType;
 import com.jevra.server.dto.GraphResponse;
 import com.jevra.server.service.GraphBrowseService;
@@ -35,6 +36,18 @@ public class GraphBrowseController {
             @RequestParam(defaultValue = "100") @Min(1) @Max(200) int limitEdges,
             @RequestParam(defaultValue = "") List<GraphNodeType> nodeTypes) {
         return service.browse(centerNodeId, depth, limitNodes, limitEdges, nodeTypes);
+    }
+
+    /**
+     * 인재 분석 첫 화면의 점 구름. 노드 수 제한 없이 전체 노드 요약을 반환한다.
+     *
+     * @param includeIsolated true면 관계가 하나도 없는 노드도 담는다
+     */
+    @GetMapping("/overview")
+    public GraphOverviewResponse overview(
+            @RequestParam(defaultValue = "") List<GraphNodeType> nodeTypes,
+            @RequestParam(defaultValue = "false") boolean includeIsolated) {
+        return service.overview(nodeTypes, includeIsolated);
     }
 
     @GetMapping("/nodes/{nodeId}")

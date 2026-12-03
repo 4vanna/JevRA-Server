@@ -404,6 +404,57 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.truncated", is(true)));
     }
 
+    @Test
+    void overviewReturnsEveryNodeWithoutLimit() throws Exception {
+        load("V001", projects(15), List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
+        load("V002", participation("P1000", "V002:1", "2026-01-01", "2026-02-01", false));
+
+        // 탐색 API의 노드 10개 한도와 달리 전체가 나온다: 직원 2 + 프로젝트 15 + 기술 1 + 고객사 1
+        overview("")
+                .andExpect(jsonPath("$.nodes", hasSize(19)))
+                .andExpect(jsonPath("$.countsByType.EMPLOYEE", is(2)))
+                .andExpect(jsonPath("$.countsByType.PROJECT", is(15)))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(1)))
+                .andExpect(jsonPath("$.countsByType.CLIENT", is(1)))
+                // 연결 많은 순. 같은 프로젝트의 두 참여 행은 이웃 하나로 센다.
+                .andExpect(jsonPath("$.nodes[0].id", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.nodes[0].type", is("EMPLOYEE")))
+                .andExpect(jsonPath("$.nodes[0].label", is("V001")))
+                .andExpect(jsonPath("$.nodes[0].degree", is(17)))
+                .andExpect(jsonPath("$.nodes[1].id", is("CLIENT:C02")))
+                .andExpect(jsonPath("$.nodes[1].degree", is(15)))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'PROJECT:P1000')].degree", is(List.of(3))))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'EMPLOYEE:V002')].degree", is(List.of(2))))
+                .andExpect(jsonPath("$.nodes[0].properties").doesNotExist());
+        overview("nodeTypes=EMPLOYEE,CLIENT")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("EMPLOYEE:V001", "CLIENT:C02", "EMPLOYEE:V002"))))
+                .andExpect(jsonPath("$.countsByType.length()", is(2)))
+                .andExpect(jsonPath("$.countsByType.EMPLOYEE", is(2)))
+                .andExpect(jsonPath("$.countsByType.CLIENT", is(1)));
+    }
+
+    @Test
+    void overviewLeavesOutIsolatedNodesByDefault() throws Exception {
+        load("V001", List.of(), List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
+        neo4j.query("CREATE (:Skill {skillId: 'S999', name: '고립 기술'})").run();
+        neo4j.query("CREATE (:Employee {employeeId: 'V999', name: 'V999'})").run();
+
+        overview("")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("EMPLOYEE:V001", "SKILL:S100"))))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(1)));
+        overview("includeIsolated=true")
+                .andExpect(jsonPath("$.nodes[*].id",
+                        is(List.of("EMPLOYEE:V001", "SKILL:S100", "EMPLOYEE:V999", "SKILL:S999"))))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'SKILL:S999')].degree", is(List.of(0))))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(2)))
+                .andExpect(jsonPath("$.countsByType.PROJECT", is(0)));
+        overview("includeIsolated=true&nodeTypes=SKILL")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("SKILL:S100", "SKILL:S999"))));
+        for (String query : List.of("nodeTypes=TEAM", "includeIsolated=maybe")) {
+            mockMvc.perform(get("/api/v1/graph/overview?" + query)).andExpect(status().isBadRequest());
+        }
+    }
+
     private void assertPeriod(String period, String... employeeIds) throws Exception {
         search("""
                 {"type": "query", "intent": "employee_search", "filters": {"period": {%s}}}""".formatted(period))
@@ -427,6 +478,10 @@ class GraphQueryTests {
 
     private ResultActions browse(String query) throws Exception {
         return mockMvc.perform(get("/api/v1/graph?" + query)).andExpect(status().isOk());
+    }
+
+    private ResultActions overview(String query) throws Exception {
+        return mockMvc.perform(get("/api/v1/graph/overview?" + query)).andExpect(status().isOk());
     }
 
     /** 프로젝트 count개에 참여하고, 첫 프로젝트에는 한 번 더 참여한다. */

@@ -22,6 +22,7 @@ public class GraphSearchRepository {
         CANDIDATE_EVIDENCE("candidate-evidence.cypher"),
         GRAPH_SEARCH_NODES("graph-search-nodes.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
+        GRAPH_OVERVIEW("graph-overview.cypher"),
         GRAPH_NODE("graph-node.cypher"),
         GRAPH_NODE_DETAIL("graph-node-detail.cypher"),
         GRAPH_NODE_NEIGHBORS("graph-node-neighbors.cypher");
