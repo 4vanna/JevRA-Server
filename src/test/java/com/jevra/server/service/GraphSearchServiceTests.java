@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -15,6 +16,7 @@ import com.jevra.server.dto.GraphSearchRequest.Filters;
 import com.jevra.server.dto.GraphSearchRequest.Target;
 import com.jevra.server.dto.GraphSearchResponse;
 import com.jevra.server.dto.GraphSearchResponse.Status;
+import com.jevra.server.profile.ProfileAccessScope;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import com.jevra.server.user.Role;
@@ -23,6 +25,7 @@ import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
@@ -35,6 +38,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class GraphSearchServiceTests {
     private static final Viewer LEADER = new Viewer(Role.TEAM_LEAD, "V100");
+    private static final Viewer HR = new Viewer(Role.HR, "V900");
 
     @Mock
     private GraphSearchRepository repository;
@@ -47,7 +51,7 @@ class GraphSearchServiceTests {
     @BeforeEach
     void setUp() {
         MockitoAnnotations.openMocks(this);
-        service = new GraphSearchService(repository, teamMembers);
+        service = new GraphSearchService(repository, teamMembers, new ProfileAccessScope(teamMembers));
         when(repository.execute(any(), anyMap())).thenReturn(List.of());
     }
 
@@ -72,7 +76,7 @@ class GraphSearchServiceTests {
                 new Filters.Period(YearMonth.of(2027, 3), YearMonth.of(2027, 4)),
                 "ended");
 
-        service.search(request("employee_search", filters, new Target(null, null, " V069 "), 12), Viewer.NONE);
+        service.search(request("employee_search", filters, new Target(null, null, " V069 "), 12), HR);
 
         assertThat(parameters(Query.EMPLOYEE_SEARCH))
                 .containsEntry("skillIds", List.of("S070"))
@@ -89,7 +93,7 @@ class GraphSearchServiceTests {
 
     @Test
     void returnsAtMostFiftyEvenIfMoreAreAsked() {
-        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 100), Viewer.NONE);
+        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 100), HR);
 
         assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 50);
     }
@@ -105,7 +109,7 @@ class GraphSearchServiceTests {
                 Map.of("employeeId", "V001", "jobIds", List.of("J02", "J05"), "skillsetIds", List.of("SS10"),
                         "memberSkillIds", List.of("MS132"), "projects", projects)));
 
-        var candidate = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null), Viewer.NONE)
+        var candidate = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null), HR)
                 .results().get(0);
 
         assertThat(candidate)
@@ -135,7 +139,7 @@ class GraphSearchServiceTests {
                             : List.of())).toList();
         });
 
-        var response = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null), Viewer.NONE);
+        var response = service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, null), HR);
 
         assertThat(response.status()).isEqualTo(Status.OK);
         assertThat(response.results()).hasSize(20);
@@ -147,7 +151,7 @@ class GraphSearchServiceTests {
 
     @Test
     void findsSimilarExperienceFromAProject() {
-        service.search(request("similar_experience", Filters.EMPTY, new Target(null, "P0001", null), null), Viewer.NONE);
+        service.search(request("similar_experience", Filters.EMPTY, new Target(null, "P0001", null), null), HR);
 
         verify(repository, never()).execute(eq(Query.EMPLOYEE_SEARCH), anyMap());
         assertThat(parameters(Query.PROJECT_RECOMMENDATION))
@@ -161,14 +165,14 @@ class GraphSearchServiceTests {
         when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(List.of(Map.of("employeeId", "V001")));
 
         service.search(request("similar_experience", skills("S001"), new Target(null, "P0001", null), null),
-                Viewer.NONE);
+                HR);
 
         assertThat(parameters(Query.PROJECT_RECOMMENDATION)).containsEntry("employeeIds", List.of("V001"));
     }
 
     @Test
     void searchesByConditionsWhenThereIsNoProjectToCompare() {
-        service.search(request("similar_experience", skills("S001"), Target.EMPTY, null), Viewer.NONE);
+        service.search(request("similar_experience", skills("S001"), Target.EMPTY, null), HR);
 
         assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("skillIds", List.of("S001"));
         verify(repository, never()).execute(eq(Query.PROJECT_RECOMMENDATION), anyMap());
@@ -177,7 +181,7 @@ class GraphSearchServiceTests {
     @Test
     void tellsThatOtherPurposesArePlanned() {
         for (String intent : List.of("available_staff", "growth_check", "skill_distribution")) {
-            var response = service.search(request(intent, skills("S001"), Target.EMPTY, null), Viewer.NONE);
+            var response = service.search(request(intent, skills("S001"), Target.EMPTY, null), HR);
 
             assertThat(response.status()).isEqualTo(Status.PLANNED);
             assertThat(response.message()).isNotBlank();
@@ -189,10 +193,49 @@ class GraphSearchServiceTests {
 
     @Test
     void searchesAllEmployeesOutsideShortTermSupport() {
-        service.search(request("employee_search", skills("S001"), Target.EMPTY, null), Viewer.NONE);
+        service.search(request("employee_search", skills("S001"), Target.EMPTY, null), HR);
 
         assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("employeeIds", null);
         verify(teamMembers, never()).currentMembers(any());
+    }
+
+    @Test
+    void searchesOnlyWithinTheViewersScope() {
+        when(teamMembers.currentMembers("V100")).thenReturn(List.of("V102", "V101"));
+        var cases = new LinkedHashMap<Viewer, List<String>>();
+        // 팀장은 담당 팀원과 본인, 직원은 본인만, 역할을 모르면 아무도 찾지 않는다.
+        cases.put(LEADER, List.of("V100", "V101", "V102"));
+        cases.put(new Viewer(Role.EMPLOYEE, "V200"), List.of("V200"));
+        cases.put(new Viewer(Role.EMPLOYEE, null), List.of());
+        cases.put(Viewer.NONE, List.of());
+        cases.put(new Viewer(Role.PM, null), null);
+        cases.forEach((viewer, expected) -> {
+            for (String intent : List.of("employee_search", "project_review")) {
+                clearInvocations(repository);
+                service.search(request(intent, skills("S001"), Target.EMPTY, null), viewer);
+                Query query = intent.equals("employee_search") ? Query.EMPLOYEE_SEARCH : Query.PROJECT_REVIEW;
+                assertThat(parameters(query)).as(viewer + " " + intent).containsEntry("employeeIds", expected);
+            }
+            clearInvocations(repository);
+            service.search(request("similar_experience", Filters.EMPTY, new Target(null, "P0001", null), null), viewer);
+            assertThat(parameters(Query.PROJECT_RECOMMENDATION)).as(viewer.toString())
+                    .containsEntry("employeeIds", expected);
+        });
+    }
+
+    @Test
+    void employeeDetailOutsideTheScopeIsEmpty() {
+        var response = service.search(
+                request("employee_detail", Filters.EMPTY, new Target("V300", null, null), null),
+                new Viewer(Role.EMPLOYEE, "V200"));
+
+        assertThat(response.results()).isEmpty();
+        assertThat(response.graph().nodes()).isEmpty();
+        verify(repository, never()).execute(any(), anyMap());
+
+        service.search(request("employee_detail", Filters.EMPTY, new Target("V200", null, null), null),
+                new Viewer(Role.EMPLOYEE, "V200"));
+        assertThat(parameters(Query.EMPLOYEE_DETAIL)).containsEntry("employeeId", "V200");
     }
 
     @Test
@@ -250,7 +293,7 @@ class GraphSearchServiceTests {
     @Test
     void requiresAnEmployeeForDetail() {
         assertThatThrownBy(() -> service.search(
-                request("employee_detail", Filters.EMPTY, Target.EMPTY, null), Viewer.NONE))
+                request("employee_detail", Filters.EMPTY, Target.EMPTY, null), HR))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("target.employeeId");
     }
@@ -261,7 +304,7 @@ class GraphSearchServiceTests {
         Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
                 null, inverted, null, null);
 
-        assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), Viewer.NONE))
+        assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), HR))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("period.from");
     }

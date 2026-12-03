@@ -11,6 +11,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph.Client;
 import com.jevra.server.graph.CareerGraph.Employee;
 import com.jevra.server.graph.CareerGraph.FactSource;
@@ -19,15 +20,20 @@ import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.CareerGraph.Skill;
 import com.jevra.server.graph.CareerGraph.SkillLink;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
+import com.jevra.server.user.Role;
+import com.jevra.server.user.User;
+import jakarta.servlet.Filter;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
@@ -51,9 +57,21 @@ class GraphQueryTests {
 
     MockMvc mockMvc;
 
+    @Autowired
+    AccessTokenIssuer tokens;
+
+    /** 토큰을 읽어 로그인 사용자를 정하는 실제 보안 필터 */
+    @Autowired
+    @Qualifier("springSecurityFilterChain")
+    Filter securityFilter;
+
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
+        // 조회 범위는 AccessScopeMatrixTests에서 확인한다. 여기서는 전사를 보는 HR로 조회한다.
+        String token = tokens.issue(new User(1L, "hr@sk.com", null, "HR", Role.HR, null));
+        mockMvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilter)
+                .defaultRequest(get("/").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .build();
         neo4j.query("MATCH (n) DETACH DELETE n").run();
     }
 

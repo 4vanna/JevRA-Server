@@ -11,18 +11,26 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import com.jevra.server.dto.GraphData;
+import com.jevra.server.profile.ProfileFileException;
+import com.jevra.server.profile.ProfileAccessScope.Scope;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.IntStream;
+import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mock;
 import org.mockito.MockitoAnnotations;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.server.ResponseStatusException;
 
 class GraphBrowseServiceTests {
+    private static final Scope ALL = Scope.all();
+
     @Mock
     private GraphSearchRepository repository;
 
@@ -39,7 +47,7 @@ class GraphBrowseServiceTests {
         center();
         browseReturns(row("EMPLOYEE:V001", "SKILL:S070", "HAS_SKILL"), row("EMPLOYEE:V001", "SKILL:S070", "HAS_SKILL"));
 
-        var response = service.browse(" V001 ", 1, 10, 100, List.of());
+        var response = service.browse(ALL, " V001 ", 1, 10, 100, List.of());
 
         assertThat(response.truncated()).isFalse();
         assertThat(response.nodes()).extracting(GraphData.Node::id).containsExactly("EMPLOYEE:V001", "SKILL:S070");
@@ -52,7 +60,7 @@ class GraphBrowseServiceTests {
     void tellsWhenNodesAreTruncated() {
         browseReturns(projects(30));
 
-        var response = service.browse(null, 1, 10, 100, List.of());
+        var response = service.browse(ALL, null, 1, 10, 100, List.of());
 
         assertThat(response.nodes()).hasSize(10);
         assertThat(response.edges()).hasSize(9);
@@ -64,7 +72,7 @@ class GraphBrowseServiceTests {
         center();
         browseReturns(projects(4));
 
-        var response = service.browse("V001", 1, 10, 3, List.of());
+        var response = service.browse(ALL, "V001", 1, 10, 3, List.of());
 
         assertThat(response.edges()).hasSize(3);
         assertThat(response.truncated()).isTrue();
@@ -75,7 +83,7 @@ class GraphBrowseServiceTests {
         center();
         browseReturns(projects(4));
 
-        assertThat(service.browse("V001", 2, 10, 3, List.of()).truncated()).isTrue();
+        assertThat(service.browse(ALL, "V001", 2, 10, 3, List.of()).truncated()).isTrue();
         verify(repository, times(1)).execute(eq(Query.GRAPH_BROWSE), anyMap());
         // 중심 노드를 찾을 때는 이웃 수를 세지 않는다.
         verify(repository, never()).execute(eq(Query.GRAPH_NODE_DETAIL), anyMap());
@@ -89,7 +97,7 @@ class GraphBrowseServiceTests {
         when(repository.execute(eq(Query.GRAPH_BROWSE), anyMap()))
                 .thenReturn(List.of(first)).thenReturn(List.of(first, second));
 
-        var response = service.browse("V001", 2, 10, 1, List.of());
+        var response = service.browse(ALL, "V001", 2, 10, 1, List.of());
 
         assertThat(response.edges()).hasSize(1);
         assertThat(response.truncated()).isTrue();
@@ -99,17 +107,20 @@ class GraphBrowseServiceTests {
     void returnsEmptyGraphForUnknownCenter() {
         when(repository.execute(eq(Query.GRAPH_NODE), anyMap())).thenReturn(List.of());
 
-        assertThat(service.browse("missing", 1, 10, 100, List.of()).nodes()).isEmpty();
+        assertThat(service.browse(ALL, "missing", 1, 10, 100, List.of()).nodes()).isEmpty();
         verify(repository, never()).execute(eq(Query.GRAPH_BROWSE), anyMap());
     }
 
     @Test
     void returnsDetailWithNeighborCounts() {
-        when(repository.execute(Query.GRAPH_NODE_DETAIL, Map.of("nodeId", "V001"))).thenReturn(List.of(Map.of(
+        var parameters = new HashMap<String, Object>(Map.of("nodeId", "V001"));
+        // 전사 조회 범위는 null이다.
+        parameters.put("employeeIds", null);
+        when(repository.execute(Query.GRAPH_NODE_DETAIL, parameters)).thenReturn(List.of(Map.of(
                 "node", node("EMPLOYEE:V001"),
                 "neighborCounts", List.of(Map.of("type", "PROJECT", "count", 8L)))));
 
-        var response = service.detail(" V001 ");
+        var response = service.detail(ALL, " V001 ");
 
         assertThat(response.id()).isEqualTo("EMPLOYEE:V001");
         assertThat(response.properties()).containsEntry("employeeId", "V001");
@@ -118,19 +129,39 @@ class GraphBrowseServiceTests {
     }
 
     @Test
+    void forbidsOpeningAnEmployeeOutsideTheScope() {
+        var self = Scope.of(Set.of("V002"));
+        when(repository.execute(eq(Query.GRAPH_NODE_DETAIL), anyMap()))
+                .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"), "neighborCounts", List.of())));
+        when(repository.execute(eq(Query.GRAPH_NODE_NEIGHBORS), anyMap()))
+                .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"), "connections", List.of(), "total", 0)));
+        when(repository.execute(eq(Query.GRAPH_NODE), anyMap()))
+                .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"))));
+
+        for (ThrowingCallable call : List.<ThrowingCallable>of(
+                () -> service.detail(self, "V001"),
+                () -> service.neighbors(self, "V001", null, 10, List.of()),
+                () -> service.browse(self, "V001", 1, 10, 100, List.of()))) {
+            assertThatThrownBy(call).isInstanceOf(ProfileFileException.class)
+                    .extracting("status").isEqualTo(HttpStatus.FORBIDDEN);
+        }
+        verify(repository, never()).execute(eq(Query.GRAPH_BROWSE), anyMap());
+    }
+
+    @Test
     void returnsNotFoundForUnknownNode() {
         when(repository.execute(any(), anyMap())).thenReturn(List.of());
 
-        assertThatThrownBy(() -> service.detail("missing"))
+        assertThatThrownBy(() -> service.detail(ALL, "missing"))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
-        assertThatThrownBy(() -> service.neighbors("missing", null, 10, List.of()))
+        assertThatThrownBy(() -> service.neighbors(ALL, "missing", null, 10, List.of()))
                 .isInstanceOf(ResponseStatusException.class).hasMessageContaining("404");
     }
 
     @Test
     void rejectsInvalidCursor() {
         for (String cursor : List.of("abc", "-1", "10001", "99999999999")) {
-            assertThatThrownBy(() -> service.neighbors("V001", cursor, 10, List.of()))
+            assertThatThrownBy(() -> service.neighbors(ALL, "V001", cursor, 10, List.of()))
                     .isInstanceOf(ResponseStatusException.class).hasMessageContaining("400");
         }
     }

@@ -16,6 +16,10 @@ CALL {
     OPTIONAL MATCH (node)--(neighbor)
     WITH DISTINCT neighbor
     WHERE neighbor IS NOT NULL
+      // 조회 범위 밖 직원은 세지 않는다. $employeeIds가 null이면 전체 직원이다.
+      AND ($employeeIds IS NULL
+           OR NOT (neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee)
+           OR toString(coalesce(neighbor.employeeId, neighbor.id)) IN $employeeIds)
     WITH CASE
              WHEN neighbor:Employee OR neighbor:DemoEmployee OR neighbor:SampleEmployee THEN 'EMPLOYEE'
              WHEN neighbor:Project OR neighbor:DemoProject OR neighbor:SampleProject THEN 'PROJECT'
