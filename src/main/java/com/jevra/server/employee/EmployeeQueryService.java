@@ -242,6 +242,7 @@ public class EmployeeQueryService {
         List<String> candidateIds = candidates.stream().map(EmployeeSummaryRow::employeeId).toList();
         Map<String, List<AvailabilityParticipationRow>> participationsByEmp = loadActiveRealParticipations(candidateIds);
         Set<String> pendingScheduleEmpIds = loadEmployeesWithPendingProjectReview(candidateIds);
+        Set<String> activeConfirmedProfileEmpIds = loadEmployeesWithActiveConfirmedProfile(candidateIds);
 
         List<EmployeeAvailabilityResponse.Item> evaluated = new ArrayList<>();
         for (EmployeeSummaryRow candidate : candidates) {
@@ -249,6 +250,7 @@ public class EmployeeQueryService {
                     candidate,
                     participationsByEmp.getOrDefault(candidate.employeeId(), List.of()),
                     pendingScheduleEmpIds.contains(candidate.employeeId()),
+                    activeConfirmedProfileEmpIds.contains(candidate.employeeId()),
                     window
             );
             if (statusFilter == null || item.status() == statusFilter) {
@@ -305,7 +307,7 @@ public class EmployeeQueryService {
                     }
                 });
 
-        // 2) 보유기술이 5개 미만인 직원은 활성 수행 프로젝트 기술로 보완
+        // 2) 보유기술이 5개 미만인 직원은 활성 수행 프로젝트 기술(실제 수행 관계)로 보완
         jdbcClient.sql("""
                 SELECT DISTINCT p.employee_id, s.name AS skill_name
                 FROM participation p
@@ -313,6 +315,7 @@ public class EmployeeQueryService {
                 JOIN skill s ON s.id = ps.skill_id
                 WHERE p.is_active = TRUE
                   AND p.relation_type IN ('DIRECT', 'COLLABORATION')
+                  AND ps.relation_type IN ('DIRECT', 'COLLABORATION')
                   AND p.employee_id IN (""" + placeholders(employeeIds.size()) + """
                 )
                 ORDER BY p.employee_id ASC, s.name ASC
@@ -736,6 +739,7 @@ public class EmployeeQueryService {
                              WHERE p.employee_id = e.id
                                AND p.is_active = TRUE
                                AND p.relation_type IN ('DIRECT', 'COLLABORATION')
+                               AND ps.relation_type IN ('DIRECT', 'COLLABORATION')
                                AND ps.skill_id = ?
                          )
                      )
@@ -821,10 +825,29 @@ public class EmployeeQueryService {
         return Set.copyOf(matched);
     }
 
+    private Set<String> loadEmployeesWithActiveConfirmedProfile(List<String> employeeIds) {
+        if (employeeIds.isEmpty()) {
+            return Set.of();
+        }
+        List<String> matched = jdbcClient.sql("""
+                SELECT DISTINCT pf.employee_id
+                FROM profile_file pf
+                WHERE pf.is_active = TRUE
+                  AND pf.status = 'COMPLETED'
+                  AND pf.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                """)
+                .params(employeeIds)
+                .query(String.class)
+                .list();
+        return Set.copyOf(matched);
+    }
+
     private EmployeeAvailabilityResponse.Item evaluateEmployeeAvailability(
             EmployeeSummaryRow employee,
             List<AvailabilityParticipationRow> participations,
             boolean hasPendingProjectReview,
+            boolean hasActiveConfirmedProfile,
             QueryWindow window
     ) {
         List<EmployeeAvailabilityResponse.ConflictParticipation> conflicts = new ArrayList<>();
@@ -881,6 +904,17 @@ public class EmployeeQueryService {
                     employee.teamName(),
                     AvailabilityStatus.NEEDS_CONFIRMATION,
                     "검토 대기 중인 프로젝트 일정이 있어 확인이 필요합니다.",
+                    List.of()
+            );
+        }
+        if (!hasActiveConfirmedProfile) {
+            return new EmployeeAvailabilityResponse.Item(
+                    employee.employeeId(),
+                    employee.name(),
+                    employee.teamId(),
+                    employee.teamName(),
+                    AvailabilityStatus.NEEDS_CONFIRMATION,
+                    "확정된 경력 프로필이 없어 확인이 필요합니다.",
                     List.of()
             );
         }

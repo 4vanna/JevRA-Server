@@ -416,6 +416,100 @@ class EmployeeProfileAvailabilityApiTests {
                 .andExpect(jsonPath("$.code").value("CLIENT_VALIDATION_ERROR"));
     }
 
+    @Test
+    void 확정_경력이_없는_직원은_NEEDS_CONFIRMATION으로_판정되고_MENTION_INFERRED_기술은_수행기술에서_제외된다() throws Exception {
+        String tag = uniqueTag();
+        User pm = createUser(Role.PM, "PM-" + tag, null);
+        User hr = createUser(Role.HR, "HR-" + tag, null);
+        String teamId = seedTeam("검증팀-" + tag);
+
+        String empNoProfile = "E_NOPF_" + tag;
+        String empMentionOnly = "E_MNT_" + tag;
+        String empDirectSkill = "E_DIR_" + tag;
+
+        seedEmployee(empNoProfile, "신규입사-" + tag, teamId);
+        seedEmployee(empMentionOnly, "단순언급-" + tag, teamId);
+        seedEmployee(empDirectSkill, "직접수행-" + tag, teamId);
+        for (String emp : List.of(empNoProfile, empMentionOnly, empDirectSkill)) {
+            seedOrgMembership(emp, teamId, true, true);
+        }
+
+        String k8sSkill = seedSkill("Kubernetes-" + tag);
+        String projectId = seedProject("플랫폼프로젝트-" + tag);
+
+        // 1) empNoProfile: 확정 프로필(profile_file COMPLETED+active)이 전혀 없음 → NEEDS_CONFIRMATION
+        // 2) empMentionOnly: 확정 프로필 존재, 참여는 DIRECT이나 기술 관계는 MENTION / INFERRED → 수행기술 제외, 일정은 AVAILABLE
+        String fMention = seedProfileFile(empMentionOnly, 1, "COMPLETED", true, hr.id());
+        String rMention = seedSourceRow(fMention, empMentionOnly, 10, "project");
+        String dMention = seedDecision(rMention, "project", 0, "P-MNT", "PROJECT", projectId, "HR_CONFIRMED", null, true);
+        String pMention = seedParticipation(
+                empMentionOnly, projectId, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31),
+                null, null, false, "DIRECT", null, rMention, dMention, fMention, true
+        );
+        seedParticipationSkill(pMention, k8sSkill, "MENTION");
+
+        String inferredSkill = seedSkill("Terraform-" + tag);
+        seedParticipationSkill(pMention, inferredSkill, "INFERRED");
+
+        // 3) empDirectSkill: 확정 프로필 존재, 참여 DIRECT + 기술 COLLABORATION → 수행기술 포함
+        String fDirect = seedProfileFile(empDirectSkill, 1, "COMPLETED", true, hr.id());
+        String rDirect = seedSourceRow(fDirect, empDirectSkill, 10, "project");
+        String dDirect = seedDecision(rDirect, "project", 0, "P-DIR", "PROJECT", projectId, "HR_CONFIRMED", null, true);
+        String pDirect = seedParticipation(
+                empDirectSkill, projectId, LocalDate.of(2025, 1, 1), LocalDate.of(2025, 12, 31),
+                null, null, false, "DIRECT", null, rDirect, dDirect, fDirect, true
+        );
+        seedParticipationSkill(pDirect, k8sSkill, "COLLABORATION");
+
+        // 1. 확정 프로필 없는 직원은 AVAILABLE이 아닌 NEEDS_CONFIRMATION
+        mockMvc.perform(get("/api/v1/availability/employees")
+                        .param("startDate", "2026-05-01")
+                        .param("endDate", "2026-06-30")
+                        .param("teamId", teamId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.employeeId == '" + empNoProfile + "')].status").value("NEEDS_CONFIRMATION"))
+                .andExpect(jsonPath("$.items[?(@.employeeId == '" + empNoProfile + "')].statusMessage")
+                        .value("확정된 경력 프로필이 없어 확인이 필요합니다."))
+                .andExpect(jsonPath("$.items[?(@.employeeId == '" + empMentionOnly + "')].status").value("AVAILABLE"))
+                .andExpect(jsonPath("$.items[?(@.employeeId == '" + empDirectSkill + "')].status").value("AVAILABLE"));
+
+        // 2. availability skillIds 필터: MENTION/INFERRED 기술은 제외되고 COLLABORATION만 매칭
+        mockMvc.perform(get("/api/v1/availability/employees")
+                        .param("startDate", "2026-05-01")
+                        .param("endDate", "2026-06-30")
+                        .param("teamId", teamId)
+                        .param("skillIds", k8sSkill)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].employeeId").value(empDirectSkill));
+
+        mockMvc.perform(get("/api/v1/availability/employees")
+                        .param("startDate", "2026-05-01")
+                        .param("endDate", "2026-06-30")
+                        .param("teamId", teamId)
+                        .param("skillIds", inferredSkill)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(0));
+
+        // 3. 직원 목록 topSkills: MENTION/INFERRED 기술은 제외, COLLABORATION은 포함
+        mockMvc.perform(get("/api/v1/employees")
+                        .param("q", "단순언급-" + tag)
+                        .param("teamId", teamId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hr)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].topSkills.length()").value(0));
+
+        mockMvc.perform(get("/api/v1/employees")
+                        .param("q", "직접수행-" + tag)
+                        .param("teamId", teamId)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(hr)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].topSkills[0]").value("Kubernetes-" + tag));
+    }
+
     private User createUser(Role role, String name, String employeeId) {
         return userRepository.insert(
                 "emp-" + UUID.randomUUID() + "@sk.com",
@@ -676,9 +770,13 @@ class EmployeeProfileAvailabilityApiTests {
     }
 
     private void seedParticipationSkill(String participationId, String skillId) {
+        seedParticipationSkill(participationId, skillId, "DIRECT");
+    }
+
+    private void seedParticipationSkill(String participationId, String skillId, String relationType) {
         jdbcTemplate.update(
-                "INSERT INTO participation_skill (id, participation_id, skill_id) VALUES (?, ?, ?)",
-                "ps-" + UUID.randomUUID().toString().substring(0, 12), participationId, skillId
+                "INSERT INTO participation_skill (id, participation_id, skill_id, relation_type) VALUES (?, ?, ?, ?)",
+                "ps-" + UUID.randomUUID().toString().substring(0, 12), participationId, skillId, relationType
         );
     }
 
