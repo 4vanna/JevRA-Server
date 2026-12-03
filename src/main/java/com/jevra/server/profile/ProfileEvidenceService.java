@@ -91,6 +91,7 @@ public class ProfileEvidenceService {
                 ))
                 .optional();
 
+        Role role = ProfileAccessScope.extractRole(jwt);
         ProfileAccessScope.Scope scope = accessScope.resolve(jwt);
 
         if (decisionOpt.isPresent()) {
@@ -98,7 +99,7 @@ public class ProfileEvidenceService {
             if (!scope.allows(row.employeeId())) {
                 throw ProfileFileException.forbidden("해당 구성원의 근거 정보에 접근할 권한이 없습니다.");
             }
-            String excerpt = resolveExcerpt(row.evidenceSentence(), row.cellsJson(), row.rawText());
+            String excerpt = resolveExcerpt(row.evidenceSentence(), role == Role.PM ? null : row.cellsJson(), row.rawText());
             return new EvidenceDetailResponse(
                     id,
                     row.decisionId(),
@@ -120,6 +121,9 @@ public class ProfileEvidenceService {
 
         SourceRowRecord row = findSourceRow(id)
                 .orElseThrow(() -> ProfileFileException.evidenceNotFound(id));
+        if (role == Role.PM) {
+            throw ProfileFileException.forbidden("원본 파일 행 조회 권한이 없습니다.");
+        }
         if (!scope.allows(row.employeeId())) {
             throw ProfileFileException.forbidden("해당 구성원의 근거 정보에 접근할 권한이 없습니다.");
         }

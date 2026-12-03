@@ -124,7 +124,13 @@ class ProfileEvidenceApiTests {
                         org.hamcrest.Matchers.containsString("사용 기술: Java, Kafka")
                 )));
 
-        // 3) sourceRowId 직접 전달 폴백
+        // 2-b) PM은 evidence_sentence가 없는 decision 조회 시에도 전체 cells가 아닌 rawText만 발췌로 받는다
+        mockMvc.perform(get("/api/v1/evidence/{evidenceId}", decisionWithoutSentence)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.excerpt").value("Java"));
+
+        // 3) sourceRowId 직접 전달 폴백: TEAM_LEAD는 허용, PM은 API-041과 동일하게 403 차단
         mockMvc.perform(get("/api/v1/evidence/{evidenceId}", memberRow)
                         .header(HttpHeaders.AUTHORIZATION, bearer(teamLead)))
                 .andExpect(status().isOk())
@@ -133,6 +139,11 @@ class ProfileEvidenceApiTests {
                 .andExpect(jsonPath("$.method").value("SOURCE_ROW"))
                 .andExpect(jsonPath("$.sourceRowId").value(memberRow))
                 .andExpect(jsonPath("$.line").value(14));
+
+        mockMvc.perform(get("/api/v1/evidence/{evidenceId}", memberRow)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("AUTH_FORBIDDEN"));
 
         // 4) 스코프 밖 접근 차단: TEAM_LEAD -> 타팀 403, EMPLOYEE -> 타인 403
         mockMvc.perform(get("/api/v1/evidence/{evidenceId}", otherDecision)
