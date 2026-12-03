@@ -1,12 +1,11 @@
-MATCH (project)
-WHERE (project:Project OR project:DemoProject OR project:SampleProject)
-  AND coalesce(project.projectId, project.id) IS NOT NULL
-  AND (size($projectIds) = 0 OR toString(coalesce(project.projectId, project.id)) IN $projectIds)
+MATCH (project:Project)
+WHERE project.projectId IS NOT NULL
+  AND (size($projectIds) = 0 OR project.projectId IN $projectIds)
   AND (size($domainIds) = 0
-       OR any(domainId IN coalesce(project.domainIds, [project.domainId]) WHERE toString(domainId) IN $domainIds))
+       OR any(domainId IN coalesce(project.domainIds, []) WHERE toString(domainId) IN $domainIds))
   AND (size($clientIds) = 0 OR EXISTS {
       MATCH (project)-[:FOR_CLIENT]->(client)
-      WHERE toString(coalesce(client.clientId, client.companyId, client.id)) IN $clientIds
+      WHERE client.clientId IN $clientIds
   })
   AND (size($roleIds) = 0 OR EXISTS {
       MATCH ()-[participation:PARTICIPATED_IN]->(project)
@@ -42,22 +41,20 @@ WHERE (project:Project OR project:DemoProject OR project:SampleProject)
           WHERE participation.ongoing OR substring(toString(participation.endDate), 0, 10) >= $endedBefore
       }
   ))
-WITH project, toString(coalesce(project.projectId, project.id)) AS projectId
+WITH project, project.projectId AS projectId
 ORDER BY projectId
 LIMIT $limit
 RETURN projectId,
        project.name AS name,
-       // 도메인은 프로젝트 속성 리스트(domainIds). 데모 데이터의 단일 domainId도 읽는다.
-       [domainId IN coalesce(project.domainIds, [project.domainId]) WHERE domainId IS NOT NULL
+       // 도메인은 프로젝트 속성 리스트(domainIds)다.
+       [domainId IN coalesce(project.domainIds, []) WHERE domainId IS NOT NULL
         | toString(domainId)] AS domainIds,
        // 프로젝트→기술 관계는 그래프에 없다(Confluence 관계 정의). 참여 관계에 기록된 기술로 대신한다.
        COLLECT {
            MATCH ()-[participation:PARTICIPATED_IN]->(project)
            UNWIND coalesce(participation.skillIds, []) AS usedSkillId
            WITH DISTINCT toString(usedSkillId) AS skillId
-           OPTIONAL MATCH (skill)
-           WHERE (skill:Skill OR skill:DemoSkill OR skill:SampleSkill)
-             AND toString(coalesce(skill.skillId, skill.id)) = skillId
+           OPTIONAL MATCH (skill:Skill {skillId: skillId})
            WITH skillId, head(collect(skill.name)) AS name
            ORDER BY skillId
            RETURN {skillId: skillId, name: name} AS skillInfo
@@ -66,7 +63,7 @@ RETURN projectId,
        COLLECT {
            MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
            WHERE size($roleIds) = 0 OR any(roleId IN $roleIds WHERE roleId IN coalesce(participation.roles, []))
-           WITH employee, toString(coalesce(employee.employeeId, employee.id)) AS employeeId,
+           WITH employee, employee.employeeId AS employeeId,
                 collect(coalesce(participation.roles, [])) AS roleLists
            ORDER BY employeeId
            RETURN {

@@ -1,23 +1,21 @@
 MATCH (source)-[relationship]->(target)
 WITH source, relationship, target,
      CASE
-             WHEN source:Employee OR source:DemoEmployee OR source:SampleEmployee THEN 'EMPLOYEE'
-             WHEN source:Project OR source:DemoProject OR source:SampleProject THEN 'PROJECT'
-             WHEN source:Skill OR source:DemoSkill OR source:SampleSkill THEN 'SKILL'
-             WHEN source:Client OR source:DemoClient OR source:SampleClient OR source:DemoCompany THEN 'CLIENT'
+             WHEN source:Employee THEN 'EMPLOYEE'
+             WHEN source:Project THEN 'PROJECT'
+             WHEN source:Skill THEN 'SKILL'
+             WHEN source:Client THEN 'CLIENT'
              ELSE head(labels(source))
          END AS sourceType,
      CASE
-             WHEN target:Employee OR target:DemoEmployee OR target:SampleEmployee THEN 'EMPLOYEE'
-             WHEN target:Project OR target:DemoProject OR target:SampleProject THEN 'PROJECT'
-             WHEN target:Skill OR target:DemoSkill OR target:SampleSkill THEN 'SKILL'
-             WHEN target:Client OR target:DemoClient OR target:SampleClient OR target:DemoCompany THEN 'CLIENT'
+             WHEN target:Employee THEN 'EMPLOYEE'
+             WHEN target:Project THEN 'PROJECT'
+             WHEN target:Skill THEN 'SKILL'
+             WHEN target:Client THEN 'CLIENT'
              ELSE head(labels(target))
          END AS targetType,
-     toString(coalesce(source.employeeId, source.projectId, source.skillId, source.clientId,
-                       source.companyId, source.standardId, source.id, elementId(source))) AS sourceKey,
-     toString(coalesce(target.employeeId, target.projectId, target.skillId, target.clientId,
-                       target.companyId, target.standardId, target.id, elementId(target))) AS targetKey
+     coalesce(source.employeeId, source.projectId, source.skillId, source.clientId, elementId(source)) AS sourceKey,
+     coalesce(target.employeeId, target.projectId, target.skillId, target.clientId, elementId(target)) AS targetKey
 WITH source, relationship, target, sourceType, targetType, sourceKey, targetKey,
      sourceType + ':' + sourceKey AS sourceId, targetType + ':' + targetKey AS targetId
 // 이미 보여주는 노드($nodeIds)에서 이어지는 것만 읽는다. 비어 있으면 전체에서 읽는다.
@@ -31,8 +29,8 @@ ORDER BY sourceId IN $nodeIds AND targetId IN $nodeIds DESC,
          CASE relationshipType WHEN 'PARTICIPATED_IN' THEN 0 WHEN 'FOR_CLIENT' THEN 1 WHEN 'HAS_SKILL' THEN 2 ELSE 3 END,
          sourceId, targetId
 LIMIT $rowLimit
-RETURN {id: sourceId, type: sourceType, label: coalesce(source.name, source.title, sourceKey),
+RETURN {id: sourceId, type: sourceType, label: coalesce(source.name, sourceKey),
         properties: properties(source)} AS source,
-       {id: targetId, type: targetType, label: coalesce(target.name, target.title, targetKey),
+       {id: targetId, type: targetType, label: coalesce(target.name, targetKey),
         properties: properties(target)} AS target,
        relationshipType
