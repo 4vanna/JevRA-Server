@@ -20,6 +20,11 @@ WHERE project.projectId IS NOT NULL
            MATCH ()-[participation:PARTICIPATED_IN]->(project)
            WHERE skillId IN coalesce(participation.skillIds, [])
        })))
+  AND (size($personSkills) = 0
+       OR all(skillGroup IN $personSkills WHERE EXISTS {
+           MATCH ()-[participation:PARTICIPATED_IN]->(project)
+           WHERE any(skillId IN skillGroup WHERE skillId IN coalesce(participation.skillIds, []))
+       }))
   AND (($periodFrom IS NULL AND $periodTo IS NULL) OR EXISTS {
       MATCH ()-[participation:PARTICIPATED_IN]->(project)
       WHERE participation.startDate IS NOT NULL
@@ -41,6 +46,14 @@ WHERE project.projectId IS NOT NULL
           WHERE participation.ongoing OR substring(toString(participation.endDate), 0, 10) >= $endedBefore
       }
   ))
+  AND ($ongoingAt IS NULL OR EXISTS {
+      MATCH ()-[participation:PARTICIPATED_IN]->(project)
+      WHERE coalesce(participation.ongoing, false)
+         OR (participation.endDate IS NOT NULL
+             AND substring(toString(participation.endDate), 0, 10) >= $ongoingAt
+             AND (participation.startDate IS NULL
+                  OR substring(toString(participation.startDate), 0, 10) <= $ongoingAt))
+  })
 WITH project, project.projectId AS projectId
 ORDER BY projectId
 LIMIT $limit

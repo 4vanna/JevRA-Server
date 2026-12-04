@@ -216,6 +216,112 @@ class GraphQueryTests {
         assertEmployees("\"availability\": {\"from\": \"2100-01\", \"to\": \"2100-01\"}", "V001", "V003", "V004");
         assertEmployees("\"projectStatus\": \"ended\"", "V001");
         assertEmployees("\"projectIds\": [\"P1002\"], \"projectStatus\": \"ended\"");
+        assertEmployees("\"projectStatus\": \"ongoing\"", "V002", "V003");
+
+        // 미래 예정 참여는 아직 진행 중이 아니다.
+        load("V005", participation("P1005", "e", "2099-01-01", "2099-12-31", false));
+        assertEmployees("\"projectStatus\": \"ongoing\"", "V002", "V003");
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"projectStatus": "ongoing"}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[*].projectId", containsInAnyOrder("P1002", "P1003")));
+    }
+
+    @Test
+    void personSkillsMatchesAnySkillInEachGroupAcrossParticipationAndProfile() throws Exception {
+        load("V001", List.of(work("P1001", "a", "S010", "S001")),
+                List.of(skill("S009", "Spring Framework", SkillOrigin.PROJECT),
+                        skill("S010", "Spring Boot", SkillOrigin.PROJECT),
+                        skill("S001", "Java", SkillOrigin.PROJECT)));
+        load("V002", List.of(work("P1001", "b", "S002")),
+                List.of(skill("MS200", "Spring", SkillOrigin.PROFILE),
+                        skill("S002", "Kotlin", SkillOrigin.PROJECT)));
+        load("V003", List.of(work("P1001", "c", "S009")),
+                List.of(skill("S009", "Spring Framework", SkillOrigin.PROJECT)));
+
+        // 묶음1(S009|S010) AND 묶음2(S001|S002): V001(참여 S010+S001), V002(보유 Spring+참여 S002) 통과, V003 제외
+        assertEmployees("\"personSkills\": [[\"S009\", \"S010\"], [\"S001\", \"S002\"]]", "V001", "V002");
+        assertEmployees("\"personSkills\": [[\"S009\", \"S010\"]]", "V001", "V002", "V003");
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"personSkills": [["INVALID"]]}}""")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void maxCareerYearsExcludesUpperBoundAndUnknownCareer() throws Exception {
+        var participations = List.of(participation("P1001", "a", "2026-01-01", "2026-02-01", false));
+        sync.sync(new CareerGraph(new Employee("V001", "V001", null), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V002", "V002", 3.0), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V003", "V003", 7.0), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V004", "V004", 12.0), participations, List.of()), LOAD_DATE);
+
+        // maxCareerYears는 미만 기준([min, max))이며 경력 미상(null)은 제외한다.
+        assertEmployees("\"maxCareerYears\": 7", "V002");
+        assertEmployees("\"minCareerYears\": 7, \"maxCareerYears\": 15", "V003", "V004");
+        for (String invalid : List.of(
+                "{\"minCareerYears\": 10, \"maxCareerYears\": 5}",
+                "{\"minCareerYears\": 5, \"maxCareerYears\": 5}",
+                "{\"maxCareerYears\": 0}")) {
+            search("{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": " + invalid + "}")
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void keepsEmployeeLevelSkillMatchingWhenProjectConditionPresent() throws Exception {
+        var financeProject = new Project("P1001", "P1001", "운영", 2026, false, List.of("D07"),
+                List.of(new Client("C02", "SK텔레콤", "SK그룹")));
+        var retailProject = new Project("P2001", "P2001", "운영", 2026, false, List.of("D02"),
+                List.of(new Client("C99", "타사", "기타")));
+
+        // V001: 금융 프로젝트(P1001)에서 S001 사용
+        load("V001", List.of(new Participation(financeProject, "a", List.of("R14"), List.of("S001"),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+        // V002: 금융 프로젝트(P1001)는 S009, 다른 프로젝트(P2001)에서 S001 사용
+        load("V002", List.of(
+                new Participation(financeProject, "b1", List.of("R14"), List.of("S009"),
+                        LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9),
+                new Participation(retailProject, "b2", List.of("R14"), List.of("S001"),
+                        LocalDate.parse("2024-01-01"), LocalDate.parse("2024-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT), skill("S009", "Spring", SkillOrigin.PROJECT)));
+        // V003: 금융 프로젝트(P1001)에 참여했고 Java는 보유기술(MS132)에만 있음
+        load("V003", List.of(new Participation(financeProject, "c", List.of("R14"), List.of(),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("MS132", "Java", SkillOrigin.PROFILE)));
+        // V004: 다른 프로젝트(P2001)에서만 Java 사용 (금융 경험 없음)
+        load("V004", List.of(new Participation(retailProject, "d", List.of("R14"), List.of("S001"),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+
+        // 프로젝트 조건이 함께 있어도 기존처럼 직원 단위 기술(참여·보유기술)과 프로젝트 이력을 각각 만족하면 매칭된다.
+        assertEmployees("\"domainIds\": [\"D07\"], \"skillIds\": [\"S001\"], \"memberSkillIds\": [\"MS132\"]",
+                "V001", "V002", "V003");
+        // 복수 기술(skillMatch=all)도 서로 다른 참여에 걸쳐 보유하고 금융 프로젝트 경험이 있으면 매칭된다.
+        assertEmployees("\"domainIds\": [\"D07\"], \"skillIds\": [\"S001\", \"S009\"]", "V002");
+        assertEmployees("\"clientIds\": [\"C02\"], \"personSkills\": [[\"S001\", \"S002\"]]",
+                "V001", "V002", "V003");
+    }
+
+    @Test
+    void capsEmployeeSearchAtFiftyAndAllowsHigherLimitForProjectReview() throws Exception {
+        for (int i = 0; i < 55; i++) {
+            String projectId = String.format("P%04d", 1000 + i);
+            load("V" + (100 + i), List.of(
+                    participation("P1000", "r-shared-" + i, "2026-01-01", "2026-02-01", false),
+                    participation(projectId, "r-own-" + i, "2025-01-01", "2025-02-01", false)), List.of());
+        }
+
+        // 인력 검색은 기존 상한(50)을 유지한다.
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1000"]}, "limit": 100}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results", hasSize(50)));
+        // 집계 목적(project_review)은 50개를 넘어 최대 1000개까지 조회할 수 있다.
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"clientIds": ["C02"]}, "limit": 100}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results", hasSize(55)));
     }
 
     @Test

@@ -130,7 +130,7 @@ class GrowthCheckTests {
     @Test
     void comparesTheAskedMemberSkillWithTotalCareer() {
         var filters = new Filters(null, List.of("MS999", "MS009"), null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
         var compare = growthCheck(LEADER, filters, "김성장").compare();
 
         assertThat(compare).containsEntry("status", "OK").containsEntry("basis", "MEMBER_SKILL");
@@ -185,7 +185,7 @@ class GrowthCheckTests {
     @Test
     void askedMemberSkillWithoutHoldersIsNotReplacedBySkillset() {
         var filters = new Filters(null, List.of("MS999"), null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
         var compare = growthCheck(LEADER, filters, "김성장").compare();
 
         assertThat(compare).as("스킬셋 비교로 바꾸지 않는다").containsEntry("status", "NOT_ENOUGH")
@@ -213,8 +213,8 @@ class GrowthCheckTests {
     }
 
     private static Filters skillsets(String... ids) {
-        return new Filters(null, null, null, null, null, null, null, null, null, List.of(ids), null, null, null,
-                null, null, null, null);
+        return new Filters(null, null, null, null, null, null, null, null, null, null, List.of(ids), null, null,
+                null, null, null, null, null, null);
     }
 
     private void load(String id, String name, double careerYears, List<SkillsetLevel> levels, List<SkillLink> skills) {
