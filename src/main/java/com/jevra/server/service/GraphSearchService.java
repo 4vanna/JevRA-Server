@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
@@ -118,7 +119,7 @@ public class GraphSearchService {
         var params = conditions(Scope.of(Set.copyOf(employeeIds)), filters, target, ALL);
         List<Map<String, Object>> rows = repository.execute(Query.SKILL_DISTRIBUTION, params);
 
-        var skillCounts = new LinkedHashMap<String, Integer>();
+        var employeeSkills = new ArrayList<Set<String>>();
         var roleCounts = new LinkedHashMap<String, Integer>();
         var domainCounts = new LinkedHashMap<String, Integer>();
         var clientCounts = new LinkedHashMap<String, Integer>();
@@ -158,7 +159,7 @@ public class GraphSearchService {
                 }
             }
 
-            incrementAll(skillCounts, skills);
+            employeeSkills.add(skills);
             incrementAll(roleCounts, roles);
             incrementAll(domainCounts, domains);
             incrementAll(clientCounts, clients);
@@ -167,13 +168,14 @@ public class GraphSearchService {
         }
 
         var allIds = new LinkedHashSet<String>();
-        allIds.addAll(skillCounts.keySet());
+        employeeSkills.forEach(allIds::addAll);
         allIds.addAll(roleCounts.keySet());
         allIds.addAll(domainCounts.keySet());
         allIds.addAll(clientCounts.keySet());
         allIds.addAll(jobCounts.keySet());
         allIds.addAll(skillsetCounts.keySet());
         Map<String, String> resolvedNames = nameResolver.apply(allIds);
+        Map<String, Integer> skillCounts = countSkillsByName(employeeSkills, resolvedNames, fallbackNames);
 
         List<Map<String, Object>> skillsBars = toBars(skillCounts, resolvedNames, fallbackNames, limit);
         List<Map<String, Object>> rolesBars = toBars(roleCounts, resolvedNames, fallbackNames, limit);
@@ -232,6 +234,42 @@ public class GraphSearchService {
                 }
             }
         }
+    }
+
+    /**
+     * 같은 기술이 프로젝트 기술(S###)과 보유기술(MS###)로 번호가 나뉘어 있으므로(예: Java = S001·MS132·MS160)
+     * 이름(앞뒤 공백 제거·대소문자 무시)이 같으면 막대 하나로 합치고 직원당 1회만 센다.
+     * 막대의 대표 번호는 표준 기술(S###)을 우선하며, 직원 상세(employee-detail.cypher)와 같은 규칙이다.
+     */
+    private static Map<String, Integer> countSkillsByName(
+            List<Set<String>> employeeSkills, Map<String, String> resolvedNames, Map<String, String> fallbackNames) {
+        var keyById = new HashMap<String, String>();
+        var representativeByKey = new HashMap<String, String>();
+        for (var skills : employeeSkills) {
+            for (String id : skills) {
+                String key = keyById.computeIfAbsent(id, skillId -> resolvedNames
+                        .getOrDefault(skillId, fallbackNames.getOrDefault(skillId, skillId))
+                        .strip().toLowerCase(Locale.ROOT));
+                representativeByKey.merge(key, id, GraphSearchService::preferredSkillId);
+            }
+        }
+        var counts = new LinkedHashMap<String, Integer>();
+        for (var skills : employeeSkills) {
+            var representatives = new LinkedHashSet<String>();
+            for (String id : skills) {
+                representatives.add(representativeByKey.get(keyById.get(id)));
+            }
+            incrementAll(counts, representatives);
+        }
+        return counts;
+    }
+
+    private static String preferredSkillId(String left, String right) {
+        boolean leftStandard = left.startsWith("S");
+        if (leftStandard != right.startsWith("S")) {
+            return leftStandard ? left : right;
+        }
+        return left.compareTo(right) <= 0 ? left : right;
     }
 
     private static void incrementAll(Map<String, Integer> counts, Set<String> ids) {

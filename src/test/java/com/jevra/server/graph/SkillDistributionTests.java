@@ -115,6 +115,39 @@ class SkillDistributionTests {
     }
 
     @Test
+    void mergesSameSkillNameAcrossProjectAndProfileCodesIntoOneBar() throws Exception {
+        // 시드에서 Java = S001(프로젝트)·MS132(보유, 백엔드)·MS160(보유, 프론트엔드 웹),
+        // Node.js = S084·MS133("node.js")·MS158로 번호가 나뉘어 있다.
+        sync.sync(new CareerGraph(
+                new Employee("V001", "김개발", 10.0, List.of("J05"), List.of("G3"), List.of("SS10")),
+                List.of(participation("P1001", "V001:1", "C02", "SK텔레콤", "D01", "R14",
+                        List.of("S001"), "2024-01-01", "2024-12-31", false)),
+                List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(
+                new Employee("V002", "이백엔드", 8.0, List.of("J05"), List.of("G3"), List.of("SS10")),
+                List.of(),
+                List.of(profileSkill("MS132", "Java", "V002:ms"), profileSkill("MS133", "node.js", "V002:ms"))),
+                LOAD_DATE);
+        // V003은 Java를 두 번호(S001·MS160)로, Node.js를 두 번호(S084·MS158)로 가졌어도 각각 1명이다.
+        sync.sync(new CareerGraph(
+                new Employee("V003", "박프론트", 6.0, List.of("J05"), List.of("G2"), List.of("SS10")),
+                List.of(participation("P1002", "V003:1", "C02", "SK텔레콤", "D01", "R14",
+                        List.of("S001", "S084"), "2024-01-01", "2024-12-31", false)),
+                List.of(profileSkill("MS160", "Java", "V003:ms"), profileSkill("MS158", "Node.js", "V003:ms"))),
+                LOAD_DATE);
+
+        search(Role.HR, null, """
+                {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.distribution.totalEmployees", is(3)))
+                .andExpect(jsonPath("$.distribution.skills[*].id", is(List.of("S001", "S084"))))
+                .andExpect(jsonPath("$.distribution.skills[0].name", is("Java")))
+                .andExpect(jsonPath("$.distribution.skills[0].count", is(3)))
+                .andExpect(jsonPath("$.distribution.skills[1].name", is("Node.js")))
+                .andExpect(jsonPath("$.distribution.skills[1].count", is(2)));
+    }
+
+    @Test
     void projectFiltersCountOnlyMatchingParticipationsAndExcludeUnrelatedProfileSkills() throws Exception {
         sync.sync(new CareerGraph(
                 new Employee("V001", "김개발", 10.0, List.of("J05"), List.of("G3"), List.of("SS10")),
@@ -189,6 +222,11 @@ class SkillDistributionTests {
                 .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(body));
+    }
+
+    private static SkillLink profileSkill(String skillId, String name, String evidenceId) {
+        return new SkillLink(new Skill(skillId, name, skillId), SkillOrigin.PROFILE,
+                List.of(evidenceId), FactSource.JEV, 0.9);
     }
 
     private static Participation participation(String projectId, String rowId, String clientId, String clientName,
