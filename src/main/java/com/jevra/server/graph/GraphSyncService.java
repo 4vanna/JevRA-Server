@@ -92,6 +92,8 @@ public class GraphSyncService {
         employeeParameters.put("jobIds", employee.jobIds());
         employeeParameters.put("jobGradeIds", employee.jobGradeIds());
         employeeParameters.put("skillsetIds", employee.skillsetIds());
+        employeeParameters.put("certificationIds", employee.certificationIds());
+        employeeParameters.put("teamIds", employee.teamIds());
         employeeParameters.put("skillsetLevels", employee.skillsetLevels().stream()
                 .map(GraphSyncService::skillsetLevelRow).toList());
         repository.execute(Command.UPSERT_EMPLOYEE, employeeParameters);

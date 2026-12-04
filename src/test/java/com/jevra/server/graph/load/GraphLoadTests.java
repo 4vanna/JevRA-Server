@@ -125,6 +125,34 @@ class GraphLoadTests {
     }
 
     @Test
+    void addsNamesCertificationsAndCurrentTeam() throws IOException {
+        write(MemberNames.FILE, "V001: 유경은\n");
+        write("out/preprocessed/V002.json", """
+                {"file_id": "V002", "member_id": "V002", "profile_career": {"total_years": null}, "project": [],
+                 "assignment": [{"row_id": "V002:40", "is_current": true}, {"row_id": "V002:41", "is_current": false}]}
+                """);
+        write("out/normalized/V002.json", """
+                {"file_id": "V002", "mentions": [%s, %s, %s, %s]}
+                """.formatted(
+                mention("V002:40", "team", "AUTO", "T086", "jev", ""),
+                mention("V002:41", "team", "AUTO", "T010", "jev", ""),
+                mention("V002:50", "cert_name", "AUTO", "CERT001", "rule", ""),
+                mention("V002:51", "cert_name", "HR", "", "jev", "")));
+
+        var graphs = new CareerGraphAssembler(StandardCatalog.read(ai.resolve("config/standard.yml")),
+                MemberNames.read(ai.resolve(MemberNames.FILE)))
+                .assemble(PreprocessedProfile.readAll(ai.resolve("out/preprocessed")),
+                        NormalizedDecisions.readAll(ai.resolve("out/normalized")).decisions());
+
+        assertThat(graphs.get(0).employee().name()).as("이름 목록의 이름").isEqualTo("유경은");
+        var other = graphs.get(1).employee();
+        assertThat(other.name()).as("목록에 없으면 구성원 ID").isEqualTo("V002");
+        assertThat(other.teamIds()).as("지금 팀만").containsExactly("T086");
+        assertThat(other.certificationIds()).as("HR 검토 대기는 빼고").containsExactly("CERT001");
+        assertThat(MemberNames.read(ai.resolve("data/questions/none.yml"))).isEmpty();
+    }
+
+    @Test
     void assemblesOneGraphPerEmployee() throws IOException {
         CareerGraph graph = new CareerGraphAssembler(StandardCatalog.read(ai.resolve("config/standard.yml")))
                 .assemble(PreprocessedProfile.readAll(ai.resolve("out/preprocessed")),

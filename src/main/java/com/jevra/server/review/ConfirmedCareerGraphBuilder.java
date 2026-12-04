@@ -88,6 +88,38 @@ public class ConfirmedCareerGraphBuilder {
                     row.careerMonths(), row.jobGradeId()), SkillsetLevel::stronger);
         }
 
+        // 자격증 (활성 확정 행만)
+        List<String> certificationIds = jdbcClient.sql("""
+                SELECT DISTINCT certification_id
+                FROM employee_certification
+                WHERE employee_id = ?
+                  AND is_active = TRUE
+                ORDER BY certification_id ASC
+                """)
+                .param(employeeId)
+                .query(String.class)
+                .list();
+
+        // 지금 팀: 현재 소속 이력, 없으면 직원의 현재 팀
+        List<String> teamIds = jdbcClient.sql("""
+                SELECT team_id
+                FROM organization_membership
+                WHERE employee_id = ?
+                  AND is_current = TRUE
+                  AND is_active = TRUE
+                UNION
+                SELECT current_team_id
+                FROM employee
+                WHERE id = ?
+                  AND current_team_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM organization_membership
+                      WHERE employee_id = ? AND is_current = TRUE AND is_active = TRUE)
+                """)
+                .params(employeeId, employeeId, employeeId)
+                .query(String.class)
+                .list();
+
         Employee employee = new Employee(
                 basic.employeeId(),
                 basic.name(),
@@ -95,7 +127,9 @@ public class ConfirmedCareerGraphBuilder {
                 jobIds,
                 jobGradeIds,
                 skillsetIds,
-                List.copyOf(skillsetLevels.values())
+                List.copyOf(skillsetLevels.values()),
+                certificationIds,
+                teamIds
         );
 
         // 참여 이력 (p.is_active = true 강제, 역할·기술 자식 상속)

@@ -122,6 +122,17 @@ class GraphSyncServiceTests {
     }
 
     @Test
+    void storesCertificationsAndTeams() {
+        var employee = new Employee("V001", "유경은", 10.5, List.of(), List.of(), List.of(), List.of(),
+                List.of("CERT002", "CERT001"), List.of("T086"));
+        service.sync(new CareerGraph(employee, List.of(), List.of()), LOAD_DATE);
+
+        assertThat(count("MATCH (e:Employee {employeeId: 'V001', name: '유경은'}) "
+                + "WHERE e.certificationIds = ['CERT001', 'CERT002'] AND e.teamIds = ['T086'] RETURN count(e) AS c"))
+                .isEqualTo(1);
+    }
+
+    @Test
     void storesSkillsetLevelsAndSkillProficiency() {
         var employee = new Employee("V001", "V001", 10.5, List.of("J05"), List.of("G3"), List.of("SS10", "SS11"),
                 List.of(new CareerGraph.SkillsetLevel("SS11", "J05", 2, null, null),
