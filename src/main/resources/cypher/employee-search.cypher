@@ -4,6 +4,9 @@ WHERE employee.employeeId IS NOT NULL
   AND ($employeeIds IS NULL OR employee.employeeId IN $employeeIds)
   AND ($minCareerYears IS NULL
        OR coalesce(employee.careerYears, 0) >= $minCareerYears)
+  // 경력 상한은 미만 기준이다. 경력을 모르면(null) 상한 조건을 통과시키지 않는다.
+  AND ($maxCareerYears IS NULL
+       OR (employee.careerYears IS NOT NULL AND employee.careerYears < $maxCareerYears))
   // AI는 같은 기술을 skillIds(프로젝트 기술)와 memberSkillIds(보유기술)에 함께 넣는다. 둘 중 하나만 있어도 그 기술이 있는 것이다.
   AND (
       size($skillIds) = 0
@@ -53,6 +56,29 @@ WHERE employee.employeeId IS NOT NULL
           WHERE skill.memberSkillId = memberSkillId
       }))
   )
+  // 모호한 기술 묶음(personSkills): 묶음마다 그중 하나라도 참여에서 썼거나 보유기술로 가졌으면 통과한다.
+  AND (
+      size($personSkills) = 0
+      OR all(skillGroup IN $personSkills WHERE
+          EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(skill)
+              WHERE skill.skillId IN skillGroup OR skill.memberSkillId IN skillGroup
+          }
+          OR EXISTS {
+              MATCH (employee)-[participation:PARTICIPATED_IN]->()
+              WHERE any(skillId IN skillGroup WHERE skillId IN coalesce(participation.skillIds, []))
+          }
+          OR EXISTS {
+              MATCH (employee)-[:HAS_SKILL]->(memberSkill)
+              WHERE memberSkill.memberSkillId IS NOT NULL
+                AND EXISTS {
+                    MATCH (projectSkill:Skill)
+                    WHERE projectSkill.skillId IN skillGroup
+                      AND replace(replace(replace(toLower(projectSkill.name), ' ', ''), 'frameworks', ''), 'framework', '')
+                        = replace(replace(replace(toLower(memberSkill.name), ' ', ''), 'frameworks', ''), 'framework', '')
+                }
+          })
+  )
   // 실제 이름이 적재되기 전까지 이름에는 구성원 ID가 들어 있다.
   AND ($employeeName IS NULL
        OR employee.name = $employeeName
@@ -71,7 +97,8 @@ WHERE employee.employeeId IS NOT NULL
   AND all(teamId IN $teamIds WHERE teamId IN coalesce(employee.teamIds, []))
   AND (
       (size($roleIds) = 0 AND size($domainIds) = 0 AND size($clientIds) = 0
-       AND size($projectIds) = 0 AND $periodFrom IS NULL AND $periodTo IS NULL AND $endedBefore IS NULL)
+       AND size($projectIds) = 0 AND $periodFrom IS NULL AND $periodTo IS NULL
+       AND $endedBefore IS NULL AND $ongoingAt IS NULL)
       OR EXISTS {
           MATCH (employee)-[participation:PARTICIPATED_IN]->(project:Project)
           WHERE (size($roleIds) = 0
@@ -82,6 +109,16 @@ WHERE employee.employeeId IS NOT NULL
                         WHERE toString(domainId) IN $domainIds))
             AND (size($projectIds) = 0
                  OR project.projectId IN $projectIds)
+            // 프로젝트 조건이 함께 있으면 기술도 같은 참여에서 썼어야 한다.
+            AND (size($skillIds) = 0
+                 OR ($skillMatch = 'all' AND all(skillId IN $skillIds
+                        WHERE skillId IN coalesce(participation.skillIds, [])))
+                 OR ($skillMatch = 'any' AND any(skillId IN $skillIds
+                        WHERE skillId IN coalesce(participation.skillIds, []))))
+            AND (size($personSkills) = 0
+                 OR all(skillGroup IN $personSkills
+                        WHERE any(skillId IN skillGroup
+                                  WHERE skillId IN coalesce(participation.skillIds, []))))
             // 날짜를 모르는 참여는 기간 검색에서 제외한다. 진행 중이면 끝나지 않은 것으로 본다.
             // 종료일을 몰라도 기간 시작 이후에 시작했으면 기간과 겹치는 것이 확실하다.
             AND (($periodFrom IS NULL AND $periodTo IS NULL) OR participation.startDate IS NOT NULL)
@@ -95,6 +132,13 @@ WHERE employee.employeeId IS NOT NULL
             AND ($endedBefore IS NULL
                  OR (NOT coalesce(participation.ongoing, false)
                      AND substring(toString(participation.endDate), 0, 10) < $endedBefore))
+            // 진행 중 프로젝트: ongoing이거나, 종료일이 오늘 이상이고 시작일이 오늘 이하(또는 미상)인 참여만 본다.
+            AND ($ongoingAt IS NULL
+                 OR coalesce(participation.ongoing, false)
+                 OR (participation.endDate IS NOT NULL
+                     AND substring(toString(participation.endDate), 0, 10) >= $ongoingAt
+                     AND (participation.startDate IS NULL
+                          OR substring(toString(participation.startDate), 0, 10) <= $ongoingAt)))
             AND (size($clientIds) = 0 OR EXISTS {
                 MATCH (project)-[:FOR_CLIENT]->(client)
                 WHERE client.clientId IN $clientIds

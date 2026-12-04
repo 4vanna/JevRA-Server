@@ -60,6 +60,7 @@ class GraphSearchServiceTests {
         Filters filters = new Filters(
                 List.of("S070"),
                 List.of("MS127"),
+                List.of(List.of("S009", "S010")),
                 "any",
                 List.of("R01"),
                 List.of("D07", "D08"),
@@ -71,6 +72,7 @@ class GraphSearchServiceTests {
                 List.of("G3"),
                 List.of("T01"),
                 5,
+                12,
                 "total",
                 new Filters.Period(YearMonth.of(2021, 1), null),
                 new Filters.Period(YearMonth.of(2027, 3), YearMonth.of(2027, 4)),
@@ -81,21 +83,40 @@ class GraphSearchServiceTests {
         assertThat(parameters(Query.EMPLOYEE_SEARCH))
                 .containsEntry("skillIds", List.of("S070"))
                 .containsEntry("memberSkillIds", List.of("MS127"))
+                .containsEntry("personSkills", List.of(List.of("S009", "S010")))
                 .containsEntry("skillMatch", "any")
                 .containsEntry("domainIds", List.of("D07", "D08"))
+                .containsEntry("minCareerYears", 5)
+                .containsEntry("maxCareerYears", 12)
                 .containsEntry("periodFrom", "2021-01")
                 .containsEntry("periodTo", null)
                 .containsEntry("availableBy", "2027-04")
+                .containsEntry("ongoingAt", null)
                 .containsEntry("employeeName", "V069")
                 .containsEntry("limit", 12)
                 .hasEntrySatisfying("endedBefore", today -> assertThat((String) today).matches("\\d{4}-\\d{2}-\\d{2}"));
     }
 
     @Test
-    void returnsAtMostFiftyEvenIfMoreAreAsked() {
-        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 100), HR);
+    void mapsOngoingProjectStatusToOngoingAt() {
+        Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                null, null, null, null, null, "ongoing");
 
-        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 50);
+        service.search(request("employee_search", filters, Target.EMPTY, null), HR);
+
+        assertThat(parameters(Query.EMPLOYEE_SEARCH))
+                .containsEntry("endedBefore", null)
+                .hasEntrySatisfying("ongoingAt", today -> assertThat((String) today).matches("\\d{4}-\\d{2}-\\d{2}"));
+    }
+
+    @Test
+    void returnsAtMostOneThousandEvenIfMoreAreAsked() {
+        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 500), HR);
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 500);
+
+        clearInvocations(repository);
+        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 2000), HR);
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 1000);
     }
 
     @Test
@@ -243,7 +264,7 @@ class GraphSearchServiceTests {
         when(teamMembers.currentMembers("V100")).thenReturn(List.of("V101", "V102"));
         var availability = new Filters.Period(YearMonth.of(2027, 1), YearMonth.of(2027, 1));
         Filters filters = new Filters(List.of("S001"), null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, availability, null);
+                null, null, null, null, null, null, availability, null);
 
         var response = service.search(request("short_term_support", filters, Target.EMPTY, null), LEADER);
 
@@ -302,11 +323,21 @@ class GraphSearchServiceTests {
     void rejectsAnInvertedPeriod() {
         var inverted = new Filters.Period(YearMonth.of(2024, 2), YearMonth.of(2024, 1));
         Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, inverted, null, null);
+                null, null, null, inverted, null, null);
 
         assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), HR))
                 .isInstanceOf(ResponseStatusException.class)
                 .hasMessageContaining("period.from");
+    }
+
+    @Test
+    void rejectsAnInvertedCareerRange() {
+        Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                10, 5, null, null, null, null);
+
+        assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), HR))
+                .isInstanceOf(ResponseStatusException.class)
+                .hasMessageContaining("minCareerYears");
     }
 
     private Map<String, Object> parameters(Query query) {
@@ -318,7 +349,7 @@ class GraphSearchServiceTests {
 
     private static Filters skills(String... ids) {
         return new Filters(List.of(ids), null, null, null, null, null, null, null, null, null, null, null, null, null,
-                null, null, null);
+                null, null, null, null, null);
     }
 
     private static GraphSearchRequest request(String intent, Filters filters, Target target, Integer limit) {

@@ -53,6 +53,7 @@ public class GraphSearchService {
         Target target = request.target() == null ? Target.EMPTY : request.target();
         rejectInverted(filters.period(), "filters.period");
         rejectInverted(filters.availability(), "filters.availability");
+        rejectInvertedCareer(filters.minCareerYears(), filters.maxCareerYears());
         Scope scope = accessScope.resolve(viewer);
         return switch (request.intent()) {
             case "employee_search" ->
@@ -125,6 +126,7 @@ public class GraphSearchService {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("skillIds", ids(filters.skillIds()));
         parameters.put("memberSkillIds", ids(filters.memberSkillIds()));
+        parameters.put("personSkills", skillGroups(filters.personSkills()));
         parameters.put("skillMatch", filters.skillMatch() == null ? "all" : filters.skillMatch());
         parameters.put("roleIds", ids(filters.roleIds()));
         parameters.put("domainIds", ids(filters.domainIds()));
@@ -136,10 +138,13 @@ public class GraphSearchService {
         parameters.put("jobGradeIds", ids(filters.jobGradeIds()));
         parameters.put("teamIds", ids(filters.teamIds()));
         parameters.put("minCareerYears", filters.minCareerYears());
+        parameters.put("maxCareerYears", filters.maxCareerYears());
         parameters.put("periodFrom", filters.period() == null ? null : text(filters.period().from()));
         parameters.put("periodTo", filters.period() == null ? null : text(filters.period().to()));
         parameters.put("availableBy", availableBy(filters.availability()));
-        parameters.put("endedBefore", filters.projectStatus() == null ? null : LocalDate.now(SEOUL).toString());
+        String today = LocalDate.now(SEOUL).toString();
+        parameters.put("endedBefore", "ended".equals(filters.projectStatus()) ? today : null);
+        parameters.put("ongoingAt", "ongoing".equals(filters.projectStatus()) ? today : null);
         parameters.put("employeeName", isBlank(target.employeeName()) ? null : target.employeeName().strip());
         // 조회 범위. null이면 전체 직원이다.
         parameters.put("employeeIds", scope.cypherEmployeeIds());
@@ -226,6 +231,17 @@ public class GraphSearchService {
         return values == null ? List.of() : values.stream().map(String::strip).distinct().toList();
     }
 
+    private static List<List<String>> skillGroups(List<List<String>> groups) {
+        if (groups == null) {
+            return List.of();
+        }
+        return groups.stream()
+                .filter(Objects::nonNull)
+                .map(GraphSearchService::ids)
+                .filter(group -> !group.isEmpty())
+                .toList();
+    }
+
     private static String text(YearMonth month) {
         return month == null ? null : month.toString();
     }
@@ -244,6 +260,12 @@ public class GraphSearchService {
     private static void rejectInverted(Period period, String field) {
         if (period != null && period.from() != null && period.to() != null && period.from().isAfter(period.to())) {
             throw badRequest(field + ".from cannot be after " + field + ".to");
+        }
+    }
+
+    private static void rejectInvertedCareer(Integer minCareerYears, Integer maxCareerYears) {
+        if (minCareerYears != null && maxCareerYears != null && minCareerYears > maxCareerYears) {
+            throw badRequest("filters.minCareerYears cannot be greater than filters.maxCareerYears");
         }
     }
 
