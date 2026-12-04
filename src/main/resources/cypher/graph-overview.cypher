@@ -22,5 +22,25 @@ WHERE $includeIsolated OR degree > 0
 RETURN nodeType + ':' + nodeKey AS id,
        nodeType AS type,
        coalesce(node.name, nodeKey) AS label,
-       degree
+       degree,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN node.careerYears END AS careerYears,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN coalesce(node.levelSkillsetIds, []) END AS ssIds,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN coalesce(node.skillsetLevels, []) END AS ssLevels,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN coalesce(node.skillsetCareerMonths, []) END AS ssCareerMonths,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN COLLECT {
+           MATCH (node)-[hasSkill:HAS_SKILL]->(skill:Skill)
+           WHERE hasSkill.proficiency IS NOT NULL
+           RETURN {id: skill.skillId, level: hasSkill.proficiency} AS pf
+           ORDER BY pf.id
+       } END AS profileSkills,
+       CASE WHEN nodeType = 'EMPLOYEE' THEN COLLECT {
+           MATCH (node)-[participation:PARTICIPATED_IN]->(project:Project)
+           RETURN {
+               p: project.projectId,
+               skillIds: coalesce(participation.skillIds, []),
+               start: participation.startDate,
+               end: participation.endDate
+           } AS part
+           ORDER BY part.p, part.start, part.end
+       } END AS parts
 ORDER BY degree DESC, id
