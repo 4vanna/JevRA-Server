@@ -263,9 +263,10 @@ public class GraphSearchService {
         }
     }
 
+    /** 경력 범위는 반개구간 [min, max) (min 이상, max 미만)이므로 min >= max는 성립할 수 없다. */
     private static void rejectInvertedCareer(Integer minCareerYears, Integer maxCareerYears) {
-        if (minCareerYears != null && maxCareerYears != null && minCareerYears > maxCareerYears) {
-            throw badRequest("filters.minCareerYears cannot be greater than filters.maxCareerYears");
+        if (minCareerYears != null && maxCareerYears != null && minCareerYears >= maxCareerYears) {
+            throw badRequest("filters.minCareerYears must be less than filters.maxCareerYears");
         }
     }
 

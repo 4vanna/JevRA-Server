@@ -4,7 +4,7 @@ WHERE employee.employeeId IS NOT NULL
   AND ($employeeIds IS NULL OR employee.employeeId IN $employeeIds)
   AND ($minCareerYears IS NULL
        OR coalesce(employee.careerYears, 0) >= $minCareerYears)
-  // 경력 상한은 미만 기준이다. 경력을 모르면(null) 상한 조건을 통과시키지 않는다.
+  // 경력 상한은 미만 기준이다([min, max) 반개구간, AI query.py 계약). 경력을 모르면(null) 상한 조건을 통과시키지 않는다.
   AND ($maxCareerYears IS NULL
        OR (employee.careerYears IS NOT NULL AND employee.careerYears < $maxCareerYears))
   // AI는 같은 기술을 skillIds(프로젝트 기술)와 memberSkillIds(보유기술)에 함께 넣는다. 둘 중 하나만 있어도 그 기술이 있는 것이다.
@@ -109,16 +109,6 @@ WHERE employee.employeeId IS NOT NULL
                         WHERE toString(domainId) IN $domainIds))
             AND (size($projectIds) = 0
                  OR project.projectId IN $projectIds)
-            // 프로젝트 조건이 함께 있으면 기술도 같은 참여에서 썼어야 한다.
-            AND (size($skillIds) = 0
-                 OR ($skillMatch = 'all' AND all(skillId IN $skillIds
-                        WHERE skillId IN coalesce(participation.skillIds, [])))
-                 OR ($skillMatch = 'any' AND any(skillId IN $skillIds
-                        WHERE skillId IN coalesce(participation.skillIds, []))))
-            AND (size($personSkills) = 0
-                 OR all(skillGroup IN $personSkills
-                        WHERE any(skillId IN skillGroup
-                                  WHERE skillId IN coalesce(participation.skillIds, []))))
             // 날짜를 모르는 참여는 기간 검색에서 제외한다. 진행 중이면 끝나지 않은 것으로 본다.
             // 종료일을 몰라도 기간 시작 이후에 시작했으면 기간과 겹치는 것이 확실하다.
             AND (($periodFrom IS NULL AND $periodTo IS NULL) OR participation.startDate IS NOT NULL)

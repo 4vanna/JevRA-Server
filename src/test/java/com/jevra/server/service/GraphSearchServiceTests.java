@@ -110,13 +110,20 @@ class GraphSearchServiceTests {
     }
 
     @Test
-    void returnsAtMostOneThousandEvenIfMoreAreAsked() {
+    void capsEmployeeSearchAtFiftyAndAllowsOneThousandForAggregates() {
         service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 500), HR);
-        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 500);
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 50);
 
         clearInvocations(repository);
-        service.search(request("employee_search", Filters.EMPTY, Target.EMPTY, 2000), HR);
-        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("limit", 1000);
+        service.search(request("project_review", Filters.EMPTY, Target.EMPTY, 500), HR);
+        assertThat(parameters(Query.PROJECT_REVIEW)).containsEntry("limit", 500);
+
+        clearInvocations(repository);
+        service.search(request("project_review", Filters.EMPTY, Target.EMPTY, 2000), HR);
+        assertThat(parameters(Query.PROJECT_REVIEW)).containsEntry("limit", 1000);
+
+        assertThat(request("skill_distribution", Filters.EMPTY, Target.EMPTY, 500).resultLimit()).isEqualTo(500);
+        assertThat(request("skill_distribution", Filters.EMPTY, Target.EMPTY, 2000).resultLimit()).isEqualTo(1000);
     }
 
     @Test
@@ -332,12 +339,14 @@ class GraphSearchServiceTests {
 
     @Test
     void rejectsAnInvertedCareerRange() {
-        Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
-                10, 5, null, null, null, null);
+        for (int[] bounds : List.of(new int[] {10, 5}, new int[] {5, 5})) {
+            Filters filters = new Filters(null, null, null, null, null, null, null, null, null, null, null, null, null,
+                    bounds[0], bounds[1], null, null, null, null);
 
-        assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), HR))
-                .isInstanceOf(ResponseStatusException.class)
-                .hasMessageContaining("minCareerYears");
+            assertThatThrownBy(() -> service.search(request("employee_search", filters, Target.EMPTY, null), HR))
+                    .isInstanceOf(ResponseStatusException.class)
+                    .hasMessageContaining("minCareerYears");
+        }
     }
 
     private Map<String, Object> parameters(Query query) {
