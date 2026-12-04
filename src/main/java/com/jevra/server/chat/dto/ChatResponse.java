@@ -16,6 +16,7 @@ public sealed interface ChatResponse {
      * @param query    이해한 조건. 앱이 다음 질문의 history에 그대로 담아 보낸다.
      * @param resolved 질문 속 표현을 어떻게 이해했는지
      * @param results  사람 목록이면 적합도 순이고 fitLabel, reasons, unmet을 함께 담는다.
+     * @param compare  성장 점검(growth_check)이면 같은 기술 보유자와의 비교 자료, 아니면 null
      */
     record Answer(
             String type,
@@ -24,7 +25,8 @@ public sealed interface ChatResponse {
             Map<String, Object> query,
             List<Map<String, Object>> resolved,
             List<Map<String, Object>> results,
-            GraphData graph
+            GraphData graph,
+            Map<String, Object> compare
     ) implements ChatResponse {}
 
     /** 되묻기. pending과 고른 보기는 앱이 다음 요청에 그대로 보낸다. */

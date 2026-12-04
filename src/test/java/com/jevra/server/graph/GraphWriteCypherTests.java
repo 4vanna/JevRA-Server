@@ -185,7 +185,8 @@ class GraphWriteCypherTests {
 
     private void employee(String id) {
         run("graph-upsert-employee.cypher", Map.of("employeeId", id, "name", id, "careerYears", 10.5,
-                "jobIds", List.of(), "jobGradeIds", List.of(), "skillsetIds", List.of()));
+                "jobIds", List.of(), "jobGradeIds", List.of(), "skillsetIds", List.of(), "skillsetLevels", List.of(),
+                "certificationIds", List.of(), "teamIds", List.of()));
     }
 
     @SafeVarargs

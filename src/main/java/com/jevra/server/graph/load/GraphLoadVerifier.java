@@ -26,12 +26,16 @@ public final class GraphLoadVerifier {
         EMPLOYEE_PROPERTIES.put("job", "jobIds");
         EMPLOYEE_PROPERTIES.put("job_grade", "jobGradeIds");
         EMPLOYEE_PROPERTIES.put("skillset", "skillsetIds");
+        EMPLOYEE_PROPERTIES.put("cert_name", "certificationIds");
+        // 팀은 지금 팀(is_current) 행만 넣는다.
+        EMPLOYEE_PROPERTIES.put("team", "teamIds");
     }
 
     private static final Map<String, String> ACTUAL_QUERIES = new LinkedHashMap<>();
 
     static {
         ACTUAL_QUERIES.put("Employee", "MATCH (n:Employee) RETURN n.employeeId AS key");
+        ACTUAL_QUERIES.put("name", "MATCH (n:Employee) RETURN n.employeeId + '|' + n.name AS key");
         ACTUAL_QUERIES.put("Project", "MATCH (n:Project) RETURN n.projectId AS key");
         ACTUAL_QUERIES.put("Client", "MATCH (n:Client) RETURN n.clientId AS key");
         ACTUAL_QUERIES.put("Skill", "MATCH (n:Skill) RETURN n.skillId AS key");
@@ -76,15 +80,26 @@ public final class GraphLoadVerifier {
 
     public static Map<String, Set<String>> expected(List<PreprocessedProfile> profiles, List<Decision> decisions,
                                                     StandardCatalog catalog, LocalDate loadDate) {
+        return expected(profiles, decisions, catalog, loadDate, Map.of());
+    }
+
+    /** @param names 구성원 ID → 이름. 없는 구성원은 구성원 ID가 이름이다. */
+    public static Map<String, Set<String>> expected(List<PreprocessedProfile> profiles, List<Decision> decisions,
+                                                    StandardCatalog catalog, LocalDate loadDate,
+                                                    Map<String, String> names) {
         var result = new HashMap<String, Set<String>>();
         ACTUAL_QUERIES.keySet().forEach(kind -> result.put(kind, new TreeSet<>()));
 
         var members = new HashMap<String, String>();
         var rows = new HashMap<String, PreprocessedProfile.Row>();
+        var currentAssignments = new java.util.HashSet<String>();
         for (var profile : profiles) {
             result.get("Employee").add(profile.memberId());
+            result.get("name").add(profile.memberId() + "|"
+                    + names.getOrDefault(profile.memberId(), profile.memberId()));
             members.put(profile.fileId(), profile.memberId());
             profile.projectRows().forEach(row -> rows.put(row.rowId(), row));
+            currentAssignments.addAll(profile.currentAssignmentRowIds());
         }
 
         var staysByProject = new HashMap<String, List<Stay>>();
@@ -114,8 +129,13 @@ public final class GraphLoadVerifier {
                     result.get("Skill").add(id);
                     result.get("HAS_SKILL").add(employeeId + "|" + id + "|PROFILE");
                 }
-                case "job", "job_grade", "skillset" ->
+                case "job", "job_grade", "skillset", "cert_name" ->
                         result.get(EMPLOYEE_PROPERTIES.get(decision.field())).add(employeeId + "|" + id);
+                case "team" -> {
+                    if (currentAssignments.contains(decision.rowId())) {
+                        result.get("teamIds").add(employeeId + "|" + id);
+                    }
+                }
                 default -> {
                     // 역할은 관계 속성, 나머지 칸은 그래프에 넣지 않는다.
                 }

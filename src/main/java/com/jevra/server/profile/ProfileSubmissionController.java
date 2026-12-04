@@ -1,5 +1,6 @@
 package com.jevra.server.profile;
 
+import com.jevra.server.profile.dto.EmployeeProfileMarkdownResponse;
 import com.jevra.server.profile.dto.LatestMarkdownResponse;
 import com.jevra.server.profile.dto.ProfileSubmissionCreateRequest;
 import com.jevra.server.profile.dto.ProfileSubmissionCreateResponse;
@@ -32,6 +33,15 @@ public class ProfileSubmissionController {
     @GetMapping("/profiles/me/latest-markdown")
     public LatestMarkdownResponse latestMarkdown(@AuthenticationPrincipal Jwt jwt) {
         return submissionService.getMyLatestMarkdown(jwt);
+    }
+
+    /** 다른 구성원의 승인 경력 Markdown 조회 (역할별 조회 범위, 범위 밖 403, 없는 구성원 404, #119, JEV-173). */
+    @GetMapping("/employees/{employeeId}/profile")
+    public EmployeeProfileMarkdownResponse employeeProfileMarkdown(
+            @PathVariable String employeeId,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return submissionService.getEmployeeProfileMarkdown(jwt, employeeId);
     }
 
     /** API-054: 경력 제출 및 보완 요청 후 재제출 (201 Created). */

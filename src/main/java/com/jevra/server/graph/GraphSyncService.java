@@ -5,6 +5,7 @@ import com.jevra.server.graph.CareerGraph.Client;
 import com.jevra.server.graph.CareerGraph.Participation;
 import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.CareerGraph.SkillLink;
+import com.jevra.server.graph.CareerGraph.SkillsetLevel;
 import com.jevra.server.graph.GraphSyncRepository.Command;
 import java.time.LocalDate;
 import java.util.Collection;
@@ -91,6 +92,10 @@ public class GraphSyncService {
         employeeParameters.put("jobIds", employee.jobIds());
         employeeParameters.put("jobGradeIds", employee.jobGradeIds());
         employeeParameters.put("skillsetIds", employee.skillsetIds());
+        employeeParameters.put("certificationIds", employee.certificationIds());
+        employeeParameters.put("teamIds", employee.teamIds());
+        employeeParameters.put("skillsetLevels", employee.skillsetLevels().stream()
+                .map(GraphSyncService::skillsetLevelRow).toList());
         repository.execute(Command.UPSERT_EMPLOYEE, employeeParameters);
         repository.execute(Command.CLEAR_EMPLOYEE, Map.of("employeeId", employee.employeeId()));
 
@@ -148,6 +153,17 @@ public class GraphSyncService {
         row.put("sourceRowIds", link.sourceRowIds());
         row.put("source", link.source().name());
         row.put("confidence", link.confidence());
+        row.put("proficiency", link.proficiency());
+        return row;
+    }
+
+    private static Map<String, Object> skillsetLevelRow(SkillsetLevel level) {
+        var row = new HashMap<String, Object>();
+        row.put("skillsetId", level.skillsetId());
+        row.put("jobId", level.jobId());
+        row.put("level", level.level());
+        row.put("careerMonths", level.careerMonths());
+        row.put("jobGradeId", level.jobGradeId());
         return row;
     }
 

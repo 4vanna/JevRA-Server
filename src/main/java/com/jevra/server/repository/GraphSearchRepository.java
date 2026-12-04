@@ -20,6 +20,8 @@ public class GraphSearchRepository {
         PROJECT_REVIEW("project-review.cypher"),
         PROJECT_RECOMMENDATION("project-recommendation.cypher"),
         CANDIDATE_EVIDENCE("candidate-evidence.cypher"),
+        GROWTH_CHECK_TARGET("growth-check-target.cypher"),
+        GROWTH_CHECK_HOLDERS("growth-check-holders.cypher"),
         GRAPH_SEARCH_NODES("graph-search-nodes.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
         GRAPH_OVERVIEW("graph-overview.cypher"),

@@ -33,15 +33,16 @@ public final class GraphLoader {
         var catalog = StandardCatalog.read(aiDirectory.resolve("config/standard.yml"));
         var profiles = PreprocessedProfile.readAll(aiDirectory.resolve("out/preprocessed"));
         requireSameFiles(profiles, fileIds);
+        var names = MemberNames.read(aiDirectory.resolve(MemberNames.FILE));
 
         var neo4j = Neo4jClient.create(driver);
         var service = new GraphSyncService(new GraphSyncRepository(neo4j), new Neo4jTransactionManager(driver));
-        var result = service.syncAll(new CareerGraphAssembler(catalog).assemble(profiles, decisions), loadDate);
+        var result = service.syncAll(new CareerGraphAssembler(catalog, names).assemble(profiles, decisions), loadDate);
         System.out.printf("%n적재: 성공 %d명, 실패 %d명%n", result.synced(), result.failures().size());
         result.failures().forEach((id, message) -> System.out.printf("  %s: %s%n", id, message));
 
         var comparisons = GraphLoadVerifier.compare(neo4j,
-                GraphLoadVerifier.expected(profiles, decisions, catalog, loadDate));
+                GraphLoadVerifier.expected(profiles, decisions, catalog, loadDate, names));
         print(comparisons);
         return result.failures().isEmpty() && comparisons.stream().allMatch(Comparison::matches);
     }
