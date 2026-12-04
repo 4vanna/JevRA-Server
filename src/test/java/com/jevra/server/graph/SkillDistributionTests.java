@@ -1,13 +1,12 @@
 package com.jevra.server.graph;
 
+import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jayway.jsonpath.JsonPath;
 import com.jevra.server.TestcontainersConfiguration;
-import com.jevra.server.auth.AccessTokenIssuer;
+import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.graph.CareerGraph.Client;
 import com.jevra.server.graph.CareerGraph.Employee;
 import com.jevra.server.graph.CareerGraph.FactSource;
@@ -16,25 +15,20 @@ import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.CareerGraph.Skill;
 import com.jevra.server.graph.CareerGraph.SkillLink;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
+import com.jevra.server.service.GraphSearchService;
+import com.jevra.server.service.Viewer;
 import com.jevra.server.user.Role;
-import com.jevra.server.user.User;
-import jakarta.servlet.Filter;
 import java.time.LocalDate;
 import java.util.List;
+import org.hamcrest.Matcher;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.ResultActions;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.web.context.WebApplicationContext;
+import tools.jackson.databind.json.JsonMapper;
 
 /** 역량 분포 집계(skill_distribution)를 실제 Neo4j·PostgreSQL로 검증한다. */
 @SpringBootTest
@@ -52,25 +46,18 @@ class SkillDistributionTests {
     JdbcClient jdbc;
 
     @Autowired
-    WebApplicationContext context;
+    GraphSearchService searchService;
 
     @Autowired
-    AccessTokenIssuer tokens;
-
-    @Autowired
-    @Qualifier("springSecurityFilterChain")
-    Filter securityFilter;
-
-    MockMvc mockMvc;
+    JsonMapper jsonMapper;
 
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilter).build();
         neo4j.query("MATCH (n) DETACH DELETE n").run();
     }
 
     @Test
-    void aggregatesWholeCompanyDistinctCountsAndResolvesStandardNames() throws Exception {
+    void aggregatesWholeCompanyDistinctCountsAndResolvesStandardNames() {
         // V001: 프로젝트 2건 모두 S001·R14·C02·D01 (직원당 1회만 집계되어야 함) + 프로필 보유기술 MS009
         sync.sync(new CareerGraph(
                 new Employee("V001", "김개발", 10.0, List.of("J05"), List.of("G3"), List.of("SS10")),
@@ -90,32 +77,31 @@ class SkillDistributionTests {
 
         search(Role.HR, null, """
                 {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("OK")))
-                .andExpect(jsonPath("$.graph.nodes", hasSize(0)))
-                .andExpect(jsonPath("$.distribution.totalEmployees", is(2)))
-                .andExpect(jsonPath("$.distribution.skills[*].id", is(List.of("S001", "MS009", "S002"))))
-                .andExpect(jsonPath("$.distribution.skills[0].name", is("Java")))
-                .andExpect(jsonPath("$.distribution.skills[0].count", is(2)))
-                .andExpect(jsonPath("$.distribution.skills[1].name", is("PyTorch")))
-                .andExpect(jsonPath("$.distribution.skills[1].count", is(1)))
-                .andExpect(jsonPath("$.distribution.roles[*].id", is(List.of("R05", "R14"))))
-                .andExpect(jsonPath("$.distribution.roles[0].name", is("SA")))
-                .andExpect(jsonPath("$.distribution.roles[1].name", is("데이터 분석가")))
-                .andExpect(jsonPath("$.distribution.domains[*].id", is(List.of("D01", "D02"))))
-                .andExpect(jsonPath("$.distribution.clients[*].id", is(List.of("C02", "C03"))))
-                .andExpect(jsonPath("$.distribution.clients[0].name", is("SK텔레콤")))
-                .andExpect(jsonPath("$.distribution.clients[1].name", is("SK브로드밴드")))
-                .andExpect(jsonPath("$.distribution.jobs[0].id", is("J05")))
-                .andExpect(jsonPath("$.distribution.jobs[0].name", is("Software Development")))
-                .andExpect(jsonPath("$.distribution.jobs[0].count", is(2)))
-                .andExpect(jsonPath("$.distribution.skillsets[0].id", is("SS10")))
-                .andExpect(jsonPath("$.distribution.skillsets[0].name", is("Software Architect")))
-                .andExpect(jsonPath("$.distribution.skillsets[0].count", is(2)));
+                .expect("$.status", is("OK"))
+                .expect("$.graph.nodes", hasSize(0))
+                .expect("$.distribution.totalEmployees", is(2))
+                .expect("$.distribution.skills[*].id", is(List.of("S001", "MS009", "S002")))
+                .expect("$.distribution.skills[0].name", is("Java"))
+                .expect("$.distribution.skills[0].count", is(2))
+                .expect("$.distribution.skills[1].name", is("PyTorch"))
+                .expect("$.distribution.skills[1].count", is(1))
+                .expect("$.distribution.roles[*].id", is(List.of("R05", "R14")))
+                .expect("$.distribution.roles[0].name", is("SA"))
+                .expect("$.distribution.roles[1].name", is("데이터 분석가"))
+                .expect("$.distribution.domains[*].id", is(List.of("D01", "D02")))
+                .expect("$.distribution.clients[*].id", is(List.of("C02", "C03")))
+                .expect("$.distribution.clients[0].name", is("SK텔레콤"))
+                .expect("$.distribution.clients[1].name", is("SK브로드밴드"))
+                .expect("$.distribution.jobs[0].id", is("J05"))
+                .expect("$.distribution.jobs[0].name", is("Software Development"))
+                .expect("$.distribution.jobs[0].count", is(2))
+                .expect("$.distribution.skillsets[0].id", is("SS10"))
+                .expect("$.distribution.skillsets[0].name", is("Software Architect"))
+                .expect("$.distribution.skillsets[0].count", is(2));
     }
 
     @Test
-    void mergesSameSkillNameAcrossProjectAndProfileCodesIntoOneBar() throws Exception {
+    void mergesSameSkillNameAcrossProjectAndProfileCodesIntoOneBar() {
         // 시드에서 Java = S001(프로젝트)·MS132(보유, 백엔드)·MS160(보유, 프론트엔드 웹),
         // Node.js = S084·MS133("node.js")·MS158로 번호가 나뉘어 있다.
         sync.sync(new CareerGraph(
@@ -138,17 +124,16 @@ class SkillDistributionTests {
 
         search(Role.HR, null, """
                 {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.distribution.totalEmployees", is(3)))
-                .andExpect(jsonPath("$.distribution.skills[*].id", is(List.of("S001", "S084"))))
-                .andExpect(jsonPath("$.distribution.skills[0].name", is("Java")))
-                .andExpect(jsonPath("$.distribution.skills[0].count", is(3)))
-                .andExpect(jsonPath("$.distribution.skills[1].name", is("Node.js")))
-                .andExpect(jsonPath("$.distribution.skills[1].count", is(2)));
+                .expect("$.distribution.totalEmployees", is(3))
+                .expect("$.distribution.skills[*].id", is(List.of("S001", "S084")))
+                .expect("$.distribution.skills[0].name", is("Java"))
+                .expect("$.distribution.skills[0].count", is(3))
+                .expect("$.distribution.skills[1].name", is("Node.js"))
+                .expect("$.distribution.skills[1].count", is(2));
     }
 
     @Test
-    void projectFiltersCountOnlyMatchingParticipationsAndExcludeUnrelatedProfileSkills() throws Exception {
+    void projectFiltersCountOnlyMatchingParticipationsAndExcludeUnrelatedProfileSkills() {
         sync.sync(new CareerGraph(
                 new Employee("V001", "김개발", 10.0, List.of("J05"), List.of("G3"), List.of("SS10")),
                 List.of(
@@ -163,17 +148,16 @@ class SkillDistributionTests {
         search(Role.HR, null, """
                 {"type": "query", "intent": "skill_distribution",
                  "filters": {"clientIds": ["C02"], "projectStatus": "ended"}, "target": {}, "limit": 20}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("OK")))
-                .andExpect(jsonPath("$.distribution.totalEmployees", is(1)))
-                .andExpect(jsonPath("$.distribution.skills[*].id", is(List.of("S001"))))
-                .andExpect(jsonPath("$.distribution.clients[*].id", is(List.of("C02"))))
-                .andExpect(jsonPath("$.distribution.domains[*].id", is(List.of("D01"))))
-                .andExpect(jsonPath("$.distribution.roles[*].id", is(List.of("R14"))));
+                .expect("$.status", is("OK"))
+                .expect("$.distribution.totalEmployees", is(1))
+                .expect("$.distribution.skills[*].id", is(List.of("S001")))
+                .expect("$.distribution.clients[*].id", is(List.of("C02")))
+                .expect("$.distribution.domains[*].id", is(List.of("D01")))
+                .expect("$.distribution.roles[*].id", is(List.of("R14")));
     }
 
     @Test
-    void respectsViewerScopeAndReturnsEmptyOkWhenZeroMatched() throws Exception {
+    void respectsViewerScopeAndReturnsEmptyOkWhenZeroMatched() {
         jdbc.sql("DELETE FROM organization_membership WHERE id LIKE 'OM-DIST-%'").update();
         jdbc.sql("DELETE FROM team WHERE id = 'T990'").update();
         jdbc.sql("INSERT INTO employee (id, display_name) VALUES ('V910', '팀장'), ('V911', '팀원'), ('V912', '타팀') "
@@ -201,27 +185,32 @@ class SkillDistributionTests {
         // 팀장(V910)은 본인 + 팀원(V911) 2명만 집계하고, 타팀(V912)의 S002/C03은 포함되지 않는다.
         search(Role.TEAM_LEAD, "V910", """
                 {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.distribution.totalEmployees", is(2)))
-                .andExpect(jsonPath("$.distribution.skills[*].id", is(List.of("S001"))))
-                .andExpect(jsonPath("$.distribution.clients[*].id", is(List.of("C02"))));
+                .expect("$.distribution.totalEmployees", is(2))
+                .expect("$.distribution.skills[*].id", is(List.of("S001")))
+                .expect("$.distribution.clients[*].id", is(List.of("C02")));
 
         // 매칭 0건도 오류나 PLANNED가 아닌 정상 OK + 빈 막대다.
         search(Role.HR, null, """
                 {"type": "query", "intent": "skill_distribution",
                  "filters": {"clientIds": ["C99"]}, "target": {}, "limit": 20}""")
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status", is("OK")))
-                .andExpect(jsonPath("$.distribution.totalEmployees", is(0)))
-                .andExpect(jsonPath("$.distribution.skills", hasSize(0)));
+                .expect("$.status", is("OK"))
+                .expect("$.distribution.totalEmployees", is(0))
+                .expect("$.distribution.skills", hasSize(0));
     }
 
-    private ResultActions search(Role role, String employeeId, String body) throws Exception {
-        String token = tokens.issue(new User(1L, "user@sk.com", null, "테스터", role, employeeId));
-        return mockMvc.perform(post("/api/graph/search")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content(body));
+    /** 검색은 챗봇 질의 안에서만 쓰이므로 HTTP 주소 없이 서비스를 직접 부른다 (#121, JEV-175). */
+    private Result search(Role role, String employeeId, String body) {
+        GraphSearchRequest request = jsonMapper.readValue(body, GraphSearchRequest.class);
+        return new Result(jsonMapper.writeValueAsString(searchService.search(request, new Viewer(role, employeeId))));
+    }
+
+    /** 응답 JSON에 jsonPath 단언을 이어서 건다. */
+    private record Result(String json) {
+        @SuppressWarnings("unchecked")
+        Result expect(String path, Matcher<?> matcher) {
+            assertThat(path, JsonPath.read(json, path), (Matcher<Object>) matcher);
+            return this;
+        }
     }
 
     private static SkillLink profileSkill(String skillId, String name, String evidenceId) {
