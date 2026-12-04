@@ -65,6 +65,25 @@ class EmployeeRosterLoaderTests {
         assertThat(displayName(fresh)).isEqualTo(fresh);         // 표시 이름은 Neo4j와 같은 구성원 ID
     }
 
+    @Test
+    void 이름_목록의_이름을_넣고_구성원_ID로_들어간_이름만_바꾼다() {
+        String prefix = "RN" + UUID.randomUUID().toString().substring(0, 6);
+        String placeholder = prefix + "-1";
+        String named = prefix + "-2";
+        String fresh = prefix + "-3";
+        jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, ?)").params(placeholder, placeholder).update();
+        jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, ?)").params(named, "홍길동").update();
+        var names = java.util.Map.of(placeholder, "유경은", named, "남연주", fresh, "우윤도");
+
+        var result = new EmployeeRosterLoader(jdbcClient).load(List.of(placeholder, named, fresh), names);
+
+        assertThat(result.inserted()).containsExactly(fresh);
+        assertThat(result.renamed()).containsExactly(placeholder);
+        assertThat(displayName(fresh)).isEqualTo("우윤도");
+        assertThat(displayName(placeholder)).as("구성원 ID였던 이름은 목록의 이름으로").isEqualTo("유경은");
+        assertThat(displayName(named)).as("사람이 넣은 이름은 그대로").isEqualTo("홍길동");
+    }
+
     private void profile(String fileName, String memberId) throws Exception {
         Files.writeString(preprocessed.resolve(fileName),
                 "{\"file_id\": \"%s\", \"member_id\": \"%s\", \"project\": []}".formatted(fileName, memberId));

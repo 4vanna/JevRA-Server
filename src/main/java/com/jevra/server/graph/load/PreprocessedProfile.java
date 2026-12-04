@@ -8,12 +8,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /** JevRA-AI 전처리 결과({@code out/preprocessed/*.json})에서 적재에 쓰는 값만 읽는다. */
 public record PreprocessedProfile(String fileId, String memberId, Double careerYears, List<Row> projectRows,
-                                  Map<String, JobRow> jobRows, Map<String, String> memberSkillProficiency) {
+                                  Map<String, JobRow> jobRows, Map<String, String> memberSkillProficiency,
+                                  Set<String> currentAssignmentRowIds) {
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 
@@ -29,7 +31,7 @@ public record PreprocessedProfile(String fileId, String memberId, Double careerY
 
     /** 직무·보유기술 표 없이 프로젝트 행만 있는 프로필. */
     public PreprocessedProfile(String fileId, String memberId, Double careerYears, List<Row> projectRows) {
-        this(fileId, memberId, careerYears, projectRows, Map.of(), Map.of());
+        this(fileId, memberId, careerYears, projectRows, Map.of(), Map.of(), Set.of());
     }
 
     public static List<PreprocessedProfile> readAll(Path directory) throws IOException {
@@ -64,10 +66,17 @@ public record PreprocessedProfile(String fileId, String memberId, Double careerY
                 proficiency.put(row.path("row_id").asString(), row.path("proficiency").asString());
             }
         }
+        // 소속 이력 중 지금 팀만 검색 조건(teamIds)으로 쓴다.
+        var currentAssignments = new java.util.TreeSet<String>();
+        for (JsonNode row : json.path("assignment")) {
+            if (row.path("is_current").asBoolean(false)) {
+                currentAssignments.add(row.path("row_id").asString());
+            }
+        }
         JsonNode years = json.path("profile_career").path("total_years");
         return new PreprocessedProfile(json.path("file_id").asString(), json.path("member_id").asString(),
                 years.isNumber() ? Double.valueOf(years.asDouble()) : null, rows,
-                Map.copyOf(jobRows), Map.copyOf(proficiency));
+                Map.copyOf(jobRows), Map.copyOf(proficiency), Set.copyOf(currentAssignments));
     }
 
     private static Row row(JsonNode row) {

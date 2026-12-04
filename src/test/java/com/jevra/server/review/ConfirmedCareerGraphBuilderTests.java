@@ -57,6 +57,36 @@ class ConfirmedCareerGraphBuilderTests {
         assertThat(graph.skills()).extracting(SkillLink::proficiency).containsExactly(3);
     }
 
+    @Test
+    void readsActiveCertificationsAndCurrentTeam() {
+        String employeeId = "E_CG_" + suffix(6);
+        String currentTeam = "T7" + suffix(5);
+        String pastTeam = "T7" + suffix(5);
+        for (String team : new String[] {currentTeam, pastTeam}) {
+            jdbc.update("INSERT INTO team (id, name) VALUES (?, ?)", team, "팀" + team);
+        }
+        jdbc.update("INSERT INTO employee (id, display_name, current_team_id) VALUES (?, ?, ?)",
+                employeeId, "유경은", pastTeam);
+        membership(employeeId, currentTeam, true);
+        membership(employeeId, pastTeam, false);
+        String certification = "CE9" + suffix(4);
+        jdbc.update("INSERT INTO certification_master (id, name, cert_type, issuer) VALUES (?, ?, '국가인증', ?)",
+                certification, "정보처리기사", "한국산업인력공단");
+        jdbc.update("INSERT INTO employee_certification (id, employee_id, certification_id, is_active) "
+                + "VALUES (?, ?, ?, TRUE)", "ec-" + suffix(12), employeeId, certification);
+
+        var employee = builder.buildForEmployee(employeeId).orElseThrow().employee();
+
+        assertThat(employee.name()).isEqualTo("유경은");
+        assertThat(employee.teamIds()).as("현재 소속 이력이 있으면 그 팀").containsExactly(currentTeam);
+        assertThat(employee.certificationIds()).containsExactly(certification);
+    }
+
+    private void membership(String employeeId, String teamId, boolean current) {
+        jdbc.update("INSERT INTO organization_membership (id, employee_id, team_id, start_date, is_current, is_active) "
+                + "VALUES (?, ?, ?, DATE '2024-01-01', ?, TRUE)", "om-" + suffix(12), employeeId, teamId, current);
+    }
+
     private void jobSkillset(String employeeId, String gradeId, String skillsetId, int level, int months,
                              boolean active) {
         jdbc.update("""

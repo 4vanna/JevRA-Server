@@ -32,7 +32,9 @@ public record CareerGraph(
      * <p>직무·직무등급·스킬셋은 노드를 만들지 않고 직원 노드의 속성으로 둔다. 검색 조건으로만 쓰고
      * 그래프 화면에는 보이지 않는다. 한 직원이 여러 개를 가질 수 있어 중복을 없애고 정렬한다.
      *
-     * @param skillsetLevels 스킬셋별 숙련도·직무 경력·직무등급 (성장 점검 비교). 스킬셋마다 하나다.
+     * @param skillsetLevels   스킬셋별 숙련도·직무 경력·직무등급 (성장 점검 비교). 스킬셋마다 하나다.
+     * @param certificationIds 확정된 자격증 표준 ID
+     * @param teamIds          현재 소속 팀 ID
      */
     public record Employee(
             String employeeId,
@@ -41,7 +43,9 @@ public record CareerGraph(
             List<String> jobIds,
             List<String> jobGradeIds,
             List<String> skillsetIds,
-            List<SkillsetLevel> skillsetLevels
+            List<SkillsetLevel> skillsetLevels,
+            List<String> certificationIds,
+            List<String> teamIds
     ) {
         public Employee {
             requireText(employeeId, "employeeId");
@@ -52,6 +56,15 @@ public record CareerGraph(
             skillsetLevels = skillsetLevels == null ? List.of() : skillsetLevels.stream()
                     .sorted(java.util.Comparator.comparing(SkillsetLevel::skillsetId)).toList();
             requireUnique(skillsetLevels, SkillsetLevel::skillsetId, "스킬셋 숙련도");
+            certificationIds = sortedIds(certificationIds, "certificationIds");
+            teamIds = sortedIds(teamIds, "teamIds");
+        }
+
+        /** 자격증·팀이 없는 직원. */
+        public Employee(String employeeId, String name, Double careerYears, List<String> jobIds,
+                        List<String> jobGradeIds, List<String> skillsetIds, List<SkillsetLevel> skillsetLevels) {
+            this(employeeId, name, careerYears, jobIds, jobGradeIds, skillsetIds, skillsetLevels, List.of(),
+                    List.of());
         }
 
         /** 스킬셋 숙련도가 없는 직원. */

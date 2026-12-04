@@ -17,9 +17,16 @@ import java.util.stream.Collectors;
 public final class CareerGraphAssembler {
 
     private final StandardCatalog catalog;
+    private final Map<String, String> names;
 
     public CareerGraphAssembler(StandardCatalog catalog) {
+        this(catalog, Map.of());
+    }
+
+    /** @param names 구성원 ID → 이름. 없는 구성원은 구성원 ID를 이름으로 쓴다. */
+    public CareerGraphAssembler(StandardCatalog catalog, Map<String, String> names) {
         this.catalog = catalog;
+        this.names = Map.copyOf(names);
     }
 
     public List<CareerGraph> assemble(List<PreprocessedProfile> profiles, List<Decision> decisions) {
@@ -45,11 +52,15 @@ public final class CareerGraphAssembler {
         skills.addAll(skillLinks(ofField(decisions, "skills"), SkillOrigin.PROJECT, Map.of()));
         skills.addAll(skillLinks(ofField(decisions, "member_skill"), SkillOrigin.PROFILE,
                 profile.memberSkillProficiency()));
-        // 프로필에 이름이 없어 구성원 ID를 이름으로 쓴다.
+        // 프로필에 이름이 없어 이름 목록에서 찾고, 목록에 없으면 구성원 ID를 이름으로 쓴다.
         // 직무·직무등급·스킬셋은 직무 표 두 개(profile_job, member_job)의 행마다 판정되므로 파일 전체에서 모은다.
-        var employee = new Employee(profile.memberId(), profile.memberId(), profile.careerYears(),
-                ids(decisions, "job"), ids(decisions, "job_grade"), ids(decisions, "skillset"),
-                skillsetLevels(profile, byRow));
+        // 팀은 소속 이력 중 지금 팀(is_current) 행만 쓴다.
+        List<Decision> currentTeams = ofField(decisions, "team").stream()
+                .filter(decision -> profile.currentAssignmentRowIds().contains(decision.rowId())).toList();
+        var employee = new Employee(profile.memberId(), names.getOrDefault(profile.memberId(), profile.memberId()),
+                profile.careerYears(), ids(decisions, "job"), ids(decisions, "job_grade"),
+                ids(decisions, "skillset"), skillsetLevels(profile, byRow), ids(decisions, "cert_name"),
+                ids(currentTeams, "team"));
         return new CareerGraph(employee, participations, skills);
     }
 

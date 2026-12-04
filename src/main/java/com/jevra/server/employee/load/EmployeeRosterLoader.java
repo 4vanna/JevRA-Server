@@ -40,19 +40,42 @@ public class EmployeeRosterLoader {
         return List.copyOf(ids);
     }
 
-    /** 없는 직원만 넣는다. 한 트랜잭션으로 실행하는 것은 호출하는 쪽 책임이다. */
+    /** 이름 목록 없이 구성원 ID를 이름으로 넣는다. */
     public Result load(Collection<String> employeeIds) {
-        var inserted = new ArrayList<String>();
-        var existing = new ArrayList<String>();
-        for (String id : employeeIds) {
-            int rows = jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING")
-                    .params(id, id)
-                    .update();
-            (rows == 1 ? inserted : existing).add(id);
-        }
-        return new Result(List.copyOf(inserted), List.copyOf(existing));
+        return load(employeeIds, java.util.Map.of());
     }
 
-    public record Result(List<String> inserted, List<String> existing) {
+    /**
+     * 없는 직원만 넣는다. 한 트랜잭션으로 실행하는 것은 호출하는 쪽 책임이다.
+     *
+     * <p>이름은 {@code names}(구성원 ID → 이름)에서 찾고 없으면 구성원 ID를 쓴다. 이미 있는 직원은 이름이
+     * 구성원 ID 그대로일 때만 목록의 이름으로 바꾼다. 업로드나 HR 사용자 관리가 넣은 이름은 덮어쓰지 않는다.
+     */
+    public Result load(Collection<String> employeeIds, java.util.Map<String, String> names) {
+        var inserted = new ArrayList<String>();
+        var existing = new ArrayList<String>();
+        var renamed = new ArrayList<String>();
+        for (String id : employeeIds) {
+            String name = names.getOrDefault(id, id);
+            int rows = jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING")
+                    .params(id, name)
+                    .update();
+            if (rows == 1) {
+                inserted.add(id);
+                continue;
+            }
+            existing.add(id);
+            if (!name.equals(id) && jdbcClient.sql(
+                            "UPDATE employee SET display_name = ? WHERE id = ? AND display_name = id")
+                    .params(name, id)
+                    .update() == 1) {
+                renamed.add(id);
+            }
+        }
+        return new Result(List.copyOf(inserted), List.copyOf(existing), List.copyOf(renamed));
+    }
+
+    /** @param renamed 이미 있던 직원 중 이름이 구성원 ID라서 목록의 이름으로 바꾼 직원 */
+    public record Result(List<String> inserted, List<String> existing, List<String> renamed) {
     }
 }
