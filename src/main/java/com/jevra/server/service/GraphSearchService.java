@@ -118,6 +118,10 @@ public class GraphSearchService {
      * 조회 범위 밖 직원은 누구인지 알 수 없게 경력(1년 단위)과 숙련도만 보내고, 순서는 매번 섞는다.
      */
     private GraphSearchResponse growthCheck(Scope scope, Filters filters, Target target) {
+        if (isBlank(target.employeeName())) {
+            // 이름이 없으면 조회 범위 전체가 걸려 직원 목록이 나간다. 대상을 못 찾은 것으로 본다.
+            return found(List.of());
+        }
         // 대상은 이름으로만 찾는다. 다른 조건(물은 기술 등)으로 걸러내면 그 기술이 없는 대상을 못 찾는다.
         var found = repository.execute(Query.EMPLOYEE_SEARCH, conditions(scope, Filters.EMPTY, target, ALL));
         if (found.size() != 1) {
@@ -133,9 +137,12 @@ public class GraphSearchService {
         var row = profile.get(0);
         var results = List.<Map<String, Object>>of(employee);
 
-        var memberSkill = memberSkillBasis(filters, employeeId, row);
-        if (memberSkill != null) {
-            return GraphSearchResponse.compared(results, memberSkill.compare(scope, employeeId, row, random));
+        if (!ids(filters.memberSkillIds()).isEmpty()) {
+            // 보유기술을 물었으면 그 기술로만 비교한다. 보유자가 없다고 스킬셋으로 바꾸면 물은 것과 다른 비교가 된다.
+            var memberSkill = memberSkillBasis(filters, employeeId, row);
+            return GraphSearchResponse.compared(results, memberSkill == null
+                    ? notEnough("MEMBER_SKILL", null, NO_HOLDERS)
+                    : memberSkill.compare(scope, employeeId, row, random));
         }
         var skillset = skillsetBasis(filters, row);
         if (skillset == null) {
@@ -148,12 +155,18 @@ public class GraphSearchService {
     static final int MIN_HOLDERS = 5;
     static final String TOO_FEW_HOLDERS = "같은 기술을 가진 사람이 적어서 비교할 수 없어요.";
     static final String NO_LEVEL = "이 직원은 비교할 숙련도 정보가 없어요.";
+    public static final String NO_HOLDERS = "물어본 기술을 가진 사람이 없어서 비교할 수 없어요.";
+    public static final String NO_CAREER = "이 직원은 비교할 경력 정보가 없어요.";
 
     /** 비교 기준 하나. {@code targetLevel}이 0이면 대상은 그 보유기술이 없다. */
     private record Basis(String kind, String id, String jobId, Double targetYears,
                          int targetLevel, String targetGrade, List<Map<String, Object>> holders) {
 
         Map<String, Object> compare(Scope scope, String employeeId, Map<String, Object> row, Random random) {
+            if (targetYears == null) {
+                // 비교군도 경력이 없는 사람은 빼므로, 대상도 경력이 없으면 같은 축에 놓을 수 없다.
+                return notEnough(kind, skillset(), NO_CAREER);
+            }
             var others = holders.stream().filter(holder -> !employeeId.equals(holder.get("employeeId"))).toList();
             if (others.size() < MIN_HOLDERS) {
                 return notEnough(kind, skillset(), TOO_FEW_HOLDERS);
@@ -180,7 +193,7 @@ public class GraphSearchService {
             var target = new LinkedHashMap<String, Object>();
             target.put("id", employeeId);
             target.put("name", row.get("name"));
-            target.put("years", targetYears == null ? null : oneDecimal(targetYears));
+            target.put("years", oneDecimal(targetYears));
             target.put("level", targetLevel);
             target.put("grade", targetGrade);
             var compare = new LinkedHashMap<String, Object>();
@@ -211,7 +224,7 @@ public class GraphSearchService {
         return compare;
     }
 
-    /** 물은 보유기술 중 전사에 숙련도가 있는 첫 번째. 대상이 없으면 숙련도 0으로 둔다. */
+    /** 물은 보유기술 중 전사에 숙련도가 있는 첫 번째. 하나도 없으면 null이다. 대상이 없으면 숙련도 0으로 둔다. */
     private Basis memberSkillBasis(Filters filters, String employeeId, Map<String, Object> row) {
         for (String id : ids(filters.memberSkillIds())) {
             var holders = holders("MEMBER_SKILL", id);

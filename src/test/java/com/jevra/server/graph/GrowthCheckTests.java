@@ -172,6 +172,41 @@ class GrowthCheckTests {
         assertThat(compare).containsEntry("status", "NOT_ENOUGH").containsEntry("holders", List.of());
     }
 
+    @Test
+    void blankNameDoesNotListEveryone() {
+        for (String name : new String[] {null, "", "  "}) {
+            var response = growthCheck(HR, Filters.EMPTY, name);
+
+            assertThat(response.results()).as("이름이 없으면 조회 범위 전체가 나가면 안 된다").isEmpty();
+            assertThat(response.compare()).isNull();
+        }
+    }
+
+    @Test
+    void askedMemberSkillWithoutHoldersIsNotReplacedBySkillset() {
+        var filters = new Filters(null, List.of("MS999"), null, null, null, null, null, null, null, null,
+                null, null, null, null, null, null, null);
+        var compare = growthCheck(LEADER, filters, "김성장").compare();
+
+        assertThat(compare).as("스킬셋 비교로 바꾸지 않는다").containsEntry("status", "NOT_ENOUGH")
+                .containsEntry("basis", "MEMBER_SKILL").containsEntry("holders", List.of())
+                .containsEntry("target", null);
+        assertThat(compare.get("message")).isEqualTo(GraphSearchService.NO_HOLDERS);
+    }
+
+    @Test
+    void doesNotCompareWhenTheTargetHasNoCareer() {
+        load("M6", "최경력", 3.0, List.of(new SkillsetLevel("SS10", "J05", 3, null, "G3")), List.of());
+        when(teamMembers.currentMembers("L1")).thenReturn(List.of("M6"));
+
+        var compare = growthCheck(LEADER, Filters.EMPTY, "최경력").compare();
+
+        assertThat(compare).as("비교군처럼 경력이 없으면 비교하지 않는다").containsEntry("status", "NOT_ENOUGH")
+                .containsEntry("basis", "SKILLSET").containsEntry("holders", List.of())
+                .containsEntry("target", null);
+        assertThat(compare.get("message")).isEqualTo(GraphSearchService.NO_CAREER);
+    }
+
     private GraphSearchResponse growthCheck(Viewer viewer, Filters filters, String name) {
         return search.search(new GraphSearchRequest("query", null, "growth_check", filters,
                 new Target(null, null, name), List.of(), 20), viewer);
