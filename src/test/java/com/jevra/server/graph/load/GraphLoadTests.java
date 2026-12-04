@@ -52,11 +52,15 @@ class GraphLoadTests {
                   {"row_id": "V001:1", "start_date": {"value": "2026-01-01"}, "end_date": {"value": "2026-06-30", "ongoing": false}},
                   {"row_id": "V001:2", "start_date": {"value": null, "duration_months": 20}, "end_date": {"value": null}},
                   {"row_id": "V001:3", "start_date": {"value": "2026-06-30"}, "end_date": {"value": "2026-01-01"}},
-                  {"row_id": "V001:4", "start_date": {"value": "2026-01-01"}, "end_date": {"value": null, "ongoing": true}}]}
+                  {"row_id": "V001:4", "start_date": {"value": "2026-01-01"}, "end_date": {"value": null, "ongoing": true}}],
+                 "member_skill": [{"row_id": "V001:9", "proficiency": "중"}]}
                 """);
         write("out/preprocessed/V002.json", """
                 {"file_id": "V002", "member_id": "V002", "profile_career": {"total_years": null}, "project": [
-                  {"row_id": "V002:1", "start_date": {"value": "2026-06-01"}, "end_date": {"value": "2026-12-31", "ongoing": false}}]}
+                  {"row_id": "V002:1", "start_date": {"value": "2026-06-01"}, "end_date": {"value": "2026-12-31", "ongoing": false}}],
+                 "profile_job": [{"row_id": "V002:20", "level": 3, "career_months": 48},
+                                 {"row_id": "V002:21", "level": 5, "career_months": 120}],
+                 "member_job": [{"row_id": "V002:30", "level": 4, "career_months": null}]}
                 """);
         write("out/normalized/V001.json", """
                 {"file_id": "V001", "mentions": [%s, %s, %s, %s, %s, %s, %s, %s]}
@@ -104,6 +108,48 @@ class GraphLoadTests {
         assertThat(employee.jobGradeIds()).containsExactly("G3");
         assertThat(employee.skillsetIds()).as("HR 검토 대기는 넣지 않는다").containsExactly("SS10");
         assertThat(graphs.get(0).employee().jobIds()).isEmpty();
+    }
+
+    @Test
+    void attachesLevelCareerAndGradeToEachSkillset() throws IOException {
+        var graphs = new CareerGraphAssembler(StandardCatalog.read(ai.resolve("config/standard.yml")))
+                .assemble(PreprocessedProfile.readAll(ai.resolve("out/preprocessed")),
+                        NormalizedDecisions.readAll(ai.resolve("out/normalized")).decisions());
+
+        assertThat(graphs.get(1).employee().skillsetLevels())
+                .as("스킬셋이 확정된 행만 같은 행의 직무·직무등급과 함께 담는다 (V002:21은 HR 검토 대기, V002:30은 스킬셋 없음)")
+                .containsExactly(new CareerGraph.SkillsetLevel("SS10", "J05", 3, 48, "G3"));
+        assertThat(graphs.get(0).employee().skillsetLevels()).isEmpty();
+        assertThat(graphs.get(0).skills()).extracting(CareerGraph.SkillLink::proficiency)
+                .as("프로젝트 기술은 숙련도가 없고, 보유기술 표의 중은 2").containsExactly(null, 2);
+    }
+
+    @Test
+    void addsNamesCertificationsAndCurrentTeam() throws IOException {
+        write(MemberNames.FILE, "V001: 유경은\n");
+        write("out/preprocessed/V002.json", """
+                {"file_id": "V002", "member_id": "V002", "profile_career": {"total_years": null}, "project": [],
+                 "assignment": [{"row_id": "V002:40", "is_current": true}, {"row_id": "V002:41", "is_current": false}]}
+                """);
+        write("out/normalized/V002.json", """
+                {"file_id": "V002", "mentions": [%s, %s, %s, %s]}
+                """.formatted(
+                mention("V002:40", "team", "AUTO", "T086", "jev", ""),
+                mention("V002:41", "team", "AUTO", "T010", "jev", ""),
+                mention("V002:50", "cert_name", "AUTO", "CERT001", "rule", ""),
+                mention("V002:51", "cert_name", "HR", "", "jev", "")));
+
+        var graphs = new CareerGraphAssembler(StandardCatalog.read(ai.resolve("config/standard.yml")),
+                MemberNames.read(ai.resolve(MemberNames.FILE)))
+                .assemble(PreprocessedProfile.readAll(ai.resolve("out/preprocessed")),
+                        NormalizedDecisions.readAll(ai.resolve("out/normalized")).decisions());
+
+        assertThat(graphs.get(0).employee().name()).as("이름 목록의 이름").isEqualTo("유경은");
+        var other = graphs.get(1).employee();
+        assertThat(other.name()).as("목록에 없으면 구성원 ID").isEqualTo("V002");
+        assertThat(other.teamIds()).as("지금 팀만").containsExactly("T086");
+        assertThat(other.certificationIds()).as("HR 검토 대기는 빼고").containsExactly("CERT001");
+        assertThat(MemberNames.read(ai.resolve("data/questions/none.yml"))).isEmpty();
     }
 
     @Test

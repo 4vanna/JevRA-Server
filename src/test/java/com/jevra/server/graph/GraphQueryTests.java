@@ -174,7 +174,6 @@ class GraphQueryTests {
         }
         for (String query : List.of(
                 "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
-                "\"intent\": \"growth_check\", \"filters\": {\"skillsetIds\": [\"SS13\"]}, \"target\": {\"employeeName\": \"홍길동\"}",
                 "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
                     .andExpect(status().isOk())

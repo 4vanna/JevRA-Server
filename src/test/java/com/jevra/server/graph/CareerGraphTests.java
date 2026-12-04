@@ -124,6 +124,21 @@ class CareerGraphTests {
                 FactSource.JEV, 0.95);
     }
 
+    @Test
+    void keepsTheStrongerSkillsetRow() {
+        var low = new CareerGraph.SkillsetLevel("SS10", "J05", 2, 120, "G3");
+        var high = new CareerGraph.SkillsetLevel("SS10", "J05", 4, 12, "G2");
+        var longer = new CareerGraph.SkillsetLevel("SS10", "J05", 4, 36, null);
+
+        assertThat(CareerGraph.SkillsetLevel.stronger(low, high)).as("숙련도가 높은 행").isEqualTo(high);
+        assertThat(CareerGraph.SkillsetLevel.stronger(high, longer)).as("같으면 직무 경력이 긴 행").isEqualTo(longer);
+        assertThatThrownBy(() -> new CareerGraph.SkillsetLevel("SS10", null, 6, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(CareerGraph.proficiency("상")).isEqualTo(3);
+        assertThat(CareerGraph.proficiency("하")).isEqualTo(1);
+        assertThat(CareerGraph.proficiency("모름")).isNull();
+    }
+
     private static SkillLink skill(String id, String name, SkillOrigin origin) {
         return new SkillLink(new Skill(id, name, null), origin, List.of("V001:51"), FactSource.JEV, 0.95);
     }

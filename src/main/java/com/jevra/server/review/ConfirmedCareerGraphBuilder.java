@@ -9,6 +9,7 @@ import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.CareerGraph.Skill;
 import com.jevra.server.graph.CareerGraph.SkillLink;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
+import com.jevra.server.graph.CareerGraph.SkillsetLevel;
 import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.LocalDate;
@@ -60,7 +61,7 @@ public class ConfirmedCareerGraphBuilder {
 
         // 직무·직무등급·스킬셋 (활성 확정 행만)
         List<JobSkillsetRow> jobRows = jdbcClient.sql("""
-                SELECT ss.job_id, ejs.job_grade_id, ejs.skillset_id
+                SELECT ss.job_id, ejs.job_grade_id, ejs.skillset_id, ejs.level, ejs.career_months
                 FROM employee_job_skillset ejs
                 JOIN skillset ss ON ss.id = ejs.skillset_id
                 WHERE ejs.employee_id = ?
@@ -70,7 +71,9 @@ public class ConfirmedCareerGraphBuilder {
                 .query((rs, rowNum) -> new JobSkillsetRow(
                         rs.getString("job_id"),
                         rs.getString("job_grade_id"),
-                        rs.getString("skillset_id")
+                        rs.getString("skillset_id"),
+                        rs.getInt("level"),
+                        (Integer) rs.getObject("career_months")
                 ))
                 .list();
 
@@ -78,13 +81,55 @@ public class ConfirmedCareerGraphBuilder {
         List<String> jobGradeIds = jobRows.stream().map(JobSkillsetRow::jobGradeId).distinct().sorted().toList();
         List<String> skillsetIds = jobRows.stream().map(JobSkillsetRow::skillsetId).distinct().sorted().toList();
 
+        // 같은 스킬셋이 여러 행이면 숙련도가 높은 행, 같으면 직무 경력이 긴 행을 쓴다.
+        Map<String, SkillsetLevel> skillsetLevels = new LinkedHashMap<>();
+        for (JobSkillsetRow row : jobRows) {
+            skillsetLevels.merge(row.skillsetId(), new SkillsetLevel(row.skillsetId(), row.jobId(), row.level(),
+                    row.careerMonths(), row.jobGradeId()), SkillsetLevel::stronger);
+        }
+
+        // 자격증 (활성 확정 행만)
+        List<String> certificationIds = jdbcClient.sql("""
+                SELECT DISTINCT certification_id
+                FROM employee_certification
+                WHERE employee_id = ?
+                  AND is_active = TRUE
+                ORDER BY certification_id ASC
+                """)
+                .param(employeeId)
+                .query(String.class)
+                .list();
+
+        // 지금 팀: 현재 소속 이력, 없으면 직원의 현재 팀
+        List<String> teamIds = jdbcClient.sql("""
+                SELECT team_id
+                FROM organization_membership
+                WHERE employee_id = ?
+                  AND is_current = TRUE
+                  AND is_active = TRUE
+                UNION
+                SELECT current_team_id
+                FROM employee
+                WHERE id = ?
+                  AND current_team_id IS NOT NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM organization_membership
+                      WHERE employee_id = ? AND is_current = TRUE AND is_active = TRUE)
+                """)
+                .params(employeeId, employeeId, employeeId)
+                .query(String.class)
+                .list();
+
         Employee employee = new Employee(
                 basic.employeeId(),
                 basic.name(),
                 basic.careerYears(),
                 jobIds,
                 jobGradeIds,
-                skillsetIds
+                skillsetIds,
+                List.copyOf(skillsetLevels.values()),
+                certificationIds,
+                teamIds
         );
 
         // 참여 이력 (p.is_active = true 강제, 역할·기술 자식 상속)
@@ -251,6 +296,7 @@ public class ConfirmedCareerGraphBuilder {
 
         List<EmployeeSkillRow> profileSkills = jdbcClient.sql("""
                 SELECT es.member_skill_id,
+                       es.proficiency,
                        msc.skill_name,
                        tc.category,
                        COALESCE(dl.source_row_id, es.source_file_id, es.employee_id) AS source_row_ref,
@@ -267,6 +313,7 @@ public class ConfirmedCareerGraphBuilder {
                 .param(employeeId)
                 .query((rs, rowNum) -> new EmployeeSkillRow(
                         rs.getString("member_skill_id"),
+                        rs.getString("proficiency"),
                         rs.getString("skill_name"),
                         rs.getString("category"),
                         rs.getString("source_row_ref"),
@@ -281,7 +328,8 @@ public class ConfirmedCareerGraphBuilder {
                     SkillOrigin.PROFILE,
                     List.of(ps.sourceRowRef()),
                     ps.source(),
-                    ps.confidence()
+                    ps.confidence(),
+                    CareerGraph.proficiency(ps.proficiency())
             ));
         }
 
@@ -306,7 +354,8 @@ public class ConfirmedCareerGraphBuilder {
     private record EmployeeBasic(String employeeId, String name, Double careerYears) {
     }
 
-    private record JobSkillsetRow(String jobId, String jobGradeId, String skillsetId) {
+    private record JobSkillsetRow(String jobId, String jobGradeId, String skillsetId, int level,
+                                  Integer careerMonths) {
     }
 
     private record ParticipationRow(
@@ -338,6 +387,7 @@ public class ConfirmedCareerGraphBuilder {
 
     private record EmployeeSkillRow(
             String memberSkillId,
+            String proficiency,
             String skillName,
             String category,
             String sourceRowRef,
