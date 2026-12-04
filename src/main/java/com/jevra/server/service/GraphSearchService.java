@@ -10,10 +10,12 @@ import com.jevra.server.profile.ProfileAccessScope;
 import com.jevra.server.profile.ProfileAccessScope.Scope;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
+import com.jevra.server.standard.StandardNameResolver;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -24,6 +26,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Random;
 import java.util.Set;
+import java.util.function.Function;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -40,14 +44,28 @@ public class GraphSearchService {
     private final GraphSearchRepository repository;
     private final TeamMemberRepository teamMembers;
     private final ProfileAccessScope accessScope;
+    private final Function<Collection<String>, Map<String, String>> nameResolver;
     /** 성장 점검 비교군 순서를 섞는다. */
     private final Random random = new Random();
 
+    @Autowired
+    public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers,
+                              ProfileAccessScope accessScope, StandardNameResolver standardNameResolver) {
+        this(repository, teamMembers, accessScope, standardNameResolver::resolve);
+    }
+
     public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers,
                               ProfileAccessScope accessScope) {
+        this(repository, teamMembers, accessScope, ignored -> Map.of());
+    }
+
+    GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers,
+                       ProfileAccessScope accessScope,
+                       Function<Collection<String>, Map<String, String>> nameResolver) {
         this.repository = repository;
         this.teamMembers = teamMembers;
         this.accessScope = accessScope;
+        this.nameResolver = nameResolver;
     }
 
     /**
@@ -72,10 +90,154 @@ public class GraphSearchService {
             case "employee_detail" -> employeeDetail(scope, requiredEmployeeId(target));
             case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
             case "growth_check" -> growthCheck(scope, filters, target);
-            // 투입 일정, 조직, 직급 데이터가 생기면 연결한다.
-            case "available_staff", "skill_distribution" -> GraphSearchResponse.planned();
+            case "skill_distribution" -> skillDistribution(scope, filters, target, request.resultLimit());
+            // 투입 일정 데이터가 생기면 연결한다.
+            case "available_staff" -> GraphSearchResponse.planned();
             default -> throw badRequest("Unsupported intent");
         };
+    }
+
+    /**
+     * 역량 분포(skill_distribution, 막대그래프용): 조건에 맞는 조회 범위 내 직원들의 기술·역할·도메인·고객사·직무·스킬셋별
+     * 보유/참여 인원 수를 직원당 1회씩 집계한다. 조건이 비어 있으면 조회 범위 전체를 집계한다.
+     */
+    private GraphSearchResponse skillDistribution(Scope scope, Filters filters, Target target, int limit) {
+        List<Map<String, Object>> matched = repository.execute(
+                Query.EMPLOYEE_SEARCH, conditions(scope, filters, target, ALL));
+        List<String> employeeIds = matched.stream()
+                .map(row -> row.get("employeeId"))
+                .filter(String.class::isInstance)
+                .map(String.class::cast)
+                .distinct()
+                .toList();
+        if (employeeIds.isEmpty()) {
+            return GraphSearchResponse.distributed(List.of(), distributionMap(
+                    0, List.of(), List.of(), List.of(), List.of(), List.of(), List.of()));
+        }
+
+        var params = conditions(Scope.of(Set.copyOf(employeeIds)), filters, target, ALL);
+        List<Map<String, Object>> rows = repository.execute(Query.SKILL_DISTRIBUTION, params);
+
+        var skillCounts = new LinkedHashMap<String, Integer>();
+        var roleCounts = new LinkedHashMap<String, Integer>();
+        var domainCounts = new LinkedHashMap<String, Integer>();
+        var clientCounts = new LinkedHashMap<String, Integer>();
+        var jobCounts = new LinkedHashMap<String, Integer>();
+        var skillsetCounts = new LinkedHashMap<String, Integer>();
+        var fallbackNames = new LinkedHashMap<String, String>();
+
+        for (var row : rows) {
+            var skills = new LinkedHashSet<String>();
+            var roles = new LinkedHashSet<String>();
+            var domains = new LinkedHashSet<String>();
+            var clients = new LinkedHashSet<String>();
+            var jobs = new LinkedHashSet<String>();
+            var skillsets = new LinkedHashSet<String>();
+
+            addStrings(jobs, row.get("jobIds"));
+            addStrings(skillsets, row.get("skillsetIds"));
+            for (var profileSkill : maps(row.get("profileSkills"))) {
+                if (profileSkill.get("id") instanceof String id && !id.isBlank()) {
+                    skills.add(id);
+                    if (profileSkill.get("name") instanceof String name && !name.isBlank()) {
+                        fallbackNames.putIfAbsent(id, name);
+                    }
+                }
+            }
+            for (var part : maps(row.get("participations"))) {
+                addStrings(skills, part.get("skillIds"));
+                addStrings(roles, part.get("roleIds"));
+                addStrings(domains, part.get("domainIds"));
+                for (var client : maps(part.get("clients"))) {
+                    if (client.get("id") instanceof String id && !id.isBlank()) {
+                        clients.add(id);
+                        if (client.get("name") instanceof String name && !name.isBlank()) {
+                            fallbackNames.putIfAbsent(id, name);
+                        }
+                    }
+                }
+            }
+
+            incrementAll(skillCounts, skills);
+            incrementAll(roleCounts, roles);
+            incrementAll(domainCounts, domains);
+            incrementAll(clientCounts, clients);
+            incrementAll(jobCounts, jobs);
+            incrementAll(skillsetCounts, skillsets);
+        }
+
+        var allIds = new LinkedHashSet<String>();
+        allIds.addAll(skillCounts.keySet());
+        allIds.addAll(roleCounts.keySet());
+        allIds.addAll(domainCounts.keySet());
+        allIds.addAll(clientCounts.keySet());
+        allIds.addAll(jobCounts.keySet());
+        allIds.addAll(skillsetCounts.keySet());
+        Map<String, String> resolvedNames = nameResolver.apply(allIds);
+
+        List<Map<String, Object>> skillsBars = toBars(skillCounts, resolvedNames, fallbackNames, limit);
+        List<Map<String, Object>> rolesBars = toBars(roleCounts, resolvedNames, fallbackNames, limit);
+        List<Map<String, Object>> domainsBars = toBars(domainCounts, resolvedNames, fallbackNames, limit);
+        List<Map<String, Object>> clientsBars = toBars(clientCounts, resolvedNames, fallbackNames, limit);
+        List<Map<String, Object>> jobsBars = toBars(jobCounts, resolvedNames, fallbackNames, limit);
+        List<Map<String, Object>> skillsetsBars = toBars(skillsetCounts, resolvedNames, fallbackNames, limit);
+
+        return GraphSearchResponse.distributed(skillsBars, distributionMap(
+                rows.size(), skillsBars, rolesBars, domainsBars, clientsBars, jobsBars, skillsetsBars));
+    }
+
+    private static Map<String, Object> distributionMap(
+            int totalEmployees,
+            List<Map<String, Object>> skills,
+            List<Map<String, Object>> roles,
+            List<Map<String, Object>> domains,
+            List<Map<String, Object>> clients,
+            List<Map<String, Object>> jobs,
+            List<Map<String, Object>> skillsets) {
+        var distribution = new LinkedHashMap<String, Object>();
+        distribution.put("totalEmployees", totalEmployees);
+        distribution.put("skills", skills);
+        distribution.put("roles", roles);
+        distribution.put("domains", domains);
+        distribution.put("clients", clients);
+        distribution.put("jobs", jobs);
+        distribution.put("skillsets", skillsets);
+        return distribution;
+    }
+
+    private static List<Map<String, Object>> toBars(
+            Map<String, Integer> counts, Map<String, String> resolvedNames,
+            Map<String, String> fallbackNames, int limit) {
+        return counts.entrySet().stream()
+                .sorted(Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+                        .thenComparing(Map.Entry::getKey))
+                .limit(limit)
+                .map(entry -> {
+                    String id = entry.getKey();
+                    String name = resolvedNames.getOrDefault(id, fallbackNames.getOrDefault(id, id));
+                    var bar = new LinkedHashMap<String, Object>();
+                    bar.put("id", id);
+                    bar.put("name", name);
+                    bar.put("count", entry.getValue());
+                    return (Map<String, Object>) bar;
+                })
+                .toList();
+    }
+
+    private static void addStrings(Set<String> target, Object value) {
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof String text && !text.isBlank()) {
+                    target.add(text);
+                }
+            }
+        }
+    }
+
+    private static void incrementAll(Map<String, Integer> counts, Set<String> ids) {
+        for (String id : ids) {
+            counts.merge(id, 1, Integer::sum);
+        }
     }
 
     private GraphSearchResponse found(List<Map<String, Object>> results) {

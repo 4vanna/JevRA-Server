@@ -22,6 +22,7 @@ public class GraphSearchRepository {
         CANDIDATE_EVIDENCE("candidate-evidence.cypher"),
         GROWTH_CHECK_TARGET("growth-check-target.cypher"),
         GROWTH_CHECK_HOLDERS("growth-check-holders.cypher"),
+        SKILL_DISTRIBUTION("skill-distribution.cypher"),
         GRAPH_SEARCH_NODES("graph-search-nodes.cypher"),
         GRAPH_BROWSE("graph-browse.cypher"),
         GRAPH_OVERVIEW("graph-overview.cypher"),

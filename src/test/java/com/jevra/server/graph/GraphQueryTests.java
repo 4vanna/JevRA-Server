@@ -114,7 +114,9 @@ class GraphQueryTests {
                 {"type": "query", "intent": "employee_detail", "target": {"employeeId": "V001"}}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002"))))
-                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))));
+                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))))
+                .andExpect(jsonPath("$.results[0].projects[0].clientIds", is(List.of("C02"))))
+                .andExpect(jsonPath("$.results[0].projects[0].domainIds", is(List.of("D01"))));
     }
 
     @Test
@@ -168,13 +170,13 @@ class GraphQueryTests {
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {\"employeeName\": \"홍길동\"}",
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {}",
                 "\"intent\": \"similar_experience\", \"filters\": {}, \"target\": {\"similarToProjectId\": \"P0322\"}",
-                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}")) {
+                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}",
+                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 100}")
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
         }
         for (String query : List.of(
-                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
-                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
+                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.status", is("PLANNED")))
