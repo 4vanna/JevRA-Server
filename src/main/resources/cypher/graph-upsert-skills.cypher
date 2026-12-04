@@ -9,4 +9,6 @@ MERGE (employee)-[hasSkill:HAS_SKILL]->(skill)
 SET hasSkill.origin = row.origin,
     hasSkill.sourceRowIds = row.sourceRowIds,
     hasSkill.source = row.source,
-    hasSkill.confidence = row.confidence
+    hasSkill.confidence = row.confidence,
+    // 보유기술 표의 숙련도 1(하)~3(상). 프로젝트 기술은 null이라 속성이 생기지 않는다.
+    hasSkill.proficiency = row.proficiency
