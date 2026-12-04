@@ -112,10 +112,13 @@ public class ChatQueryHandler {
         return ChatException.graphUnavailable(e);
     }
 
+    /** 직원 행만 본다. 역량 분포 막대({id, name, count})처럼 직원이 아닌 행은 이름이 같아도 되묻지 않는다. */
     private static List<Map<String, Object>> sameNames(GraphSearchRequest request, List<Map<String, Object>> results) {
         String name = request.target() == null ? null : request.target().employeeName();
         return name == null || name.isBlank() ? List.of()
-                : results.stream().filter(row -> name.strip().equals(row.get("name"))).toList();
+                : results.stream()
+                        .filter(row -> row.get("employeeId") != null && name.strip().equals(row.get("name")))
+                        .toList();
     }
 
     /** 같은 이름이 여러 명이면 되묻는다. 고른 보기의 구성원 ID는 AI를 거쳐 target.employeeName으로 돌아온다. */
