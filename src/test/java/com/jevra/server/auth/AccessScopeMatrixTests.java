@@ -185,7 +185,7 @@ class AccessScopeMatrixTests {
     }
 
     private ResultActions search(Viewer viewer, String body) throws Exception {
-        return perform(viewer, post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body))
+        return perform(viewer, post("/api/v1/graph/search").contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(status().isOk());
     }
 

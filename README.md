@@ -187,7 +187,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 
 ## 그래프 검색 API
 
-`POST /api/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다.
+`POST /api/v1/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다. 이전 주소 `POST /api/graph/search`도 호환을 위해 당분간 같은 결과를 응답합니다.
 
 | intent | 조회 |
 |---|---|

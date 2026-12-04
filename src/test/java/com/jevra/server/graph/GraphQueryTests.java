@@ -76,6 +76,15 @@ class GraphQueryTests {
     }
 
     @Test
+    void legacySearchPathAnswersLikeTheV1Path() throws Exception {
+        String body = "{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": {}, \"target\": {}}";
+        String v1 = search(body).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        String legacy = mockMvc.perform(post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        org.assertj.core.api.Assertions.assertThat(legacy).isEqualTo(v1);
+    }
+
+    @Test
     void employeeDetailReturnsEverythingAndMergesSameNames() throws Exception {
         var participations = new ArrayList<Participation>();
         var skills = new ArrayList<SkillLink>();
@@ -487,7 +496,7 @@ class GraphQueryTests {
     }
 
     private ResultActions search(String body) throws Exception {
-        return mockMvc.perform(post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body));
+        return mockMvc.perform(post("/api/v1/graph/search").contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private ResultActions expand(String nodeId, String query) throws Exception {
