@@ -44,6 +44,13 @@ public class ProfileFileRepository {
      *
      * @return 직원 행이 있거나 새로 만들었으면 {@code true}, 명단에도 계정에도 없으면 {@code false}
      */
+    public boolean employeeExists(String employeeId) {
+        return jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ?)")
+                .param(employeeId)
+                .query(Boolean.class)
+                .single();
+    }
+
     public boolean ensureEmployeeExists(String employeeId) {
         int created = jdbcClient.sql("""
                 INSERT INTO employee (id, display_name)
