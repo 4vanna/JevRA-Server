@@ -153,6 +153,22 @@ class GraphOverviewTests {
                 .andExpect(jsonPath("$.countsByType.EMPLOYEE", is(2)));
     }
 
+    @Test
+    void overviewReturnsParticipationDatesStoredAsNeo4jDates() throws Exception {
+        // 백엔드 적재(GraphSyncService)는 날짜를 문자열로 넣지만, 외부 스크립트가 Neo4j 날짜(date)로 넣어도 같은 모양이어야 한다.
+        neo4j.query("""
+                CREATE (e:Employee {employeeId: 'V001', name: '김개발', careerYears: 3.0})
+                CREATE (p:Project {projectId: 'P1001', name: '결제'})
+                CREATE (e)-[:PARTICIPATED_IN {skillIds: ['S001'],
+                        startDate: date('2025-01-01'), endDate: date('2025-12-31')}]->(p)""").run();
+
+        mockMvc.perform(get("/api/v1/graph/overview?nodeTypes=EMPLOYEE")
+                        .header(HttpHeaders.AUTHORIZATION, bearer(Role.HR, "HR01")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.nodes[0].parts[0].start", is("2025-01-01")))
+                .andExpect(jsonPath("$.nodes[0].parts[0].end", is("2025-12-31")));
+    }
+
     private String bearer(Role role, String employeeId) {
         return "Bearer " + tokens.issue(new User(1L, employeeId + "@jevra.test", null, employeeId, role, employeeId));
     }

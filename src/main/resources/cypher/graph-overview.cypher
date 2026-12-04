@@ -38,8 +38,8 @@ RETURN nodeType + ':' + nodeKey AS id,
            RETURN {
                p: project.projectId,
                skillIds: coalesce(participation.skillIds, []),
-               start: participation.startDate,
-               end: participation.endDate
+               start: toString(participation.startDate),
+               end: toString(participation.endDate)
            } AS part
            ORDER BY part.p, part.start, part.end
        } END AS parts
