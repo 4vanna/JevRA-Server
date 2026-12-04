@@ -5,6 +5,7 @@ import com.jevra.server.graph.CareerGraph.Employee;
 import com.jevra.server.graph.CareerGraph.Participation;
 import com.jevra.server.graph.CareerGraph.SkillLink;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
+import com.jevra.server.graph.CareerGraph.SkillsetLevel;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -41,22 +42,61 @@ public final class CareerGraphAssembler {
             }
         }
         var skills = new ArrayList<SkillLink>();
-        skills.addAll(skillLinks(ofField(decisions, "skills"), SkillOrigin.PROJECT));
-        skills.addAll(skillLinks(ofField(decisions, "member_skill"), SkillOrigin.PROFILE));
+        skills.addAll(skillLinks(ofField(decisions, "skills"), SkillOrigin.PROJECT, Map.of()));
+        skills.addAll(skillLinks(ofField(decisions, "member_skill"), SkillOrigin.PROFILE,
+                profile.memberSkillProficiency()));
         // 프로필에 이름이 없어 구성원 ID를 이름으로 쓴다.
         // 직무·직무등급·스킬셋은 직무 표 두 개(profile_job, member_job)의 행마다 판정되므로 파일 전체에서 모은다.
         var employee = new Employee(profile.memberId(), profile.memberId(), profile.careerYears(),
-                ids(decisions, "job"), ids(decisions, "job_grade"), ids(decisions, "skillset"));
+                ids(decisions, "job"), ids(decisions, "job_grade"), ids(decisions, "skillset"),
+                skillsetLevels(profile, byRow));
         return new CareerGraph(employee, participations, skills);
     }
 
-    private List<SkillLink> skillLinks(List<Decision> decisions, SkillOrigin origin) {
+    /**
+     * 직무 표의 행마다 확정된 스킬셋에 그 행의 숙련도·직무 경력과 같은 행의 직무·직무등급을 붙인다.
+     * 숙련도가 없는 행은 뺀다.
+     */
+    private static List<SkillsetLevel> skillsetLevels(PreprocessedProfile profile,
+                                                      Map<String, List<Decision>> byRow) {
+        var levels = new LinkedHashMap<String, SkillsetLevel>();
+        profile.jobRows().forEach((rowId, row) -> {
+            List<Decision> inRow = byRow.getOrDefault(rowId, List.of());
+            Decision skillset = first(inRow, "skillset");
+            if (skillset == null || row.level() == null || row.level() < 1 || row.level() > 5) {
+                return;
+            }
+            Decision job = first(inRow, "job");
+            Decision grade = first(inRow, "job_grade");
+            var level = new SkillsetLevel(skillset.standardId(), job == null ? null : job.standardId(),
+                    row.level(), row.careerMonths() == null || row.careerMonths() < 0 ? null : row.careerMonths(),
+                    grade == null ? null : grade.standardId());
+            levels.merge(level.skillsetId(), level, SkillsetLevel::stronger);
+        });
+        return List.copyOf(levels.values());
+    }
+
+    /** 한 행에서 그 칸의 판정 중 확신도가 가장 높은 것. */
+    private static Decision first(List<Decision> decisions, String field) {
+        return ofField(decisions, field).stream()
+                .max(Comparator.comparingDouble(d -> d.confidence() == null ? 0.0 : d.confidence()))
+                .orElse(null);
+    }
+
+    private List<SkillLink> skillLinks(List<Decision> decisions, SkillOrigin origin,
+                                       Map<String, String> proficiencyByRow) {
         Map<String, List<String>> rows = decisions.stream().collect(Collectors.groupingBy(Decision::standardId,
                 Collectors.mapping(Decision::rowId, Collectors.toList())));
         return strongest(decisions).values().stream()
-                .map(decision -> new SkillLink(catalog.skill(decision.standardId()), origin,
-                        rows.get(decision.standardId()).stream().distinct().sorted().toList(),
-                        decision.source(), decision.confidence()))
+                .map(decision -> {
+                    List<String> rowIds = rows.get(decision.standardId()).stream().distinct().sorted().toList();
+                    // 같은 기술이 여러 행에 있으면 높은 숙련도를 쓴다.
+                    Integer proficiency = rowIds.stream()
+                            .map(rowId -> CareerGraph.proficiency(proficiencyByRow.get(rowId)))
+                            .filter(java.util.Objects::nonNull).max(Integer::compare).orElse(null);
+                    return new SkillLink(catalog.skill(decision.standardId()), origin, rowIds,
+                            decision.source(), decision.confidence(), proficiency);
+                })
                 .toList();
     }
 

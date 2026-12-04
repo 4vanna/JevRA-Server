@@ -122,6 +122,23 @@ class GraphSyncServiceTests {
     }
 
     @Test
+    void storesSkillsetLevelsAndSkillProficiency() {
+        var employee = new Employee("V001", "V001", 10.5, List.of("J05"), List.of("G3"), List.of("SS10", "SS11"),
+                List.of(new CareerGraph.SkillsetLevel("SS11", "J05", 2, null, null),
+                        new CareerGraph.SkillsetLevel("SS10", "J05", 4, 48, "G3")));
+        var skills = List.of(new SkillLink(new Skill("MS009", "PyTorch", null), SkillOrigin.PROFILE,
+                List.of("V001:9"), FactSource.JEV, 0.9, 3));
+        service.sync(new CareerGraph(employee, List.of(), skills), LOAD_DATE);
+
+        assertThat(count("MATCH (e:Employee {employeeId: 'V001'}) WHERE e.levelSkillsetIds = ['SS10', 'SS11'] "
+                + "AND e.levelJobIds = ['J05', 'J05'] AND e.skillsetLevels = [4, 2] "
+                + "AND e.skillsetCareerMonths = [48, -1] AND e.levelJobGradeIds = ['G3', ''] RETURN count(e) AS c"))
+                .as("스킬셋 순서대로 같은 자리에 담고, 모르는 값은 -1과 빈 문자열").isEqualTo(1);
+        assertThat(count("MATCH (:Employee {employeeId: 'V001'})-[r:HAS_SKILL {proficiency: 3}]->(:Skill {skillId: 'MS009'}) "
+                + "RETURN count(r) AS c")).isEqualTo(1);
+    }
+
+    @Test
     void syncAllMatchesOneByOne() {
         var people = List.of(person("V001", "P1"), person("V002", "P1"), person("V003", "P2"));
         var result = service.syncAll(people, LOAD_DATE);

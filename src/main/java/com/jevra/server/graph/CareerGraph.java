@@ -31,6 +31,8 @@ public record CareerGraph(
      *
      * <p>직무·직무등급·스킬셋은 노드를 만들지 않고 직원 노드의 속성으로 둔다. 검색 조건으로만 쓰고
      * 그래프 화면에는 보이지 않는다. 한 직원이 여러 개를 가질 수 있어 중복을 없애고 정렬한다.
+     *
+     * @param skillsetLevels 스킬셋별 숙련도·직무 경력·직무등급 (성장 점검 비교). 스킬셋마다 하나다.
      */
     public record Employee(
             String employeeId,
@@ -38,7 +40,8 @@ public record CareerGraph(
             Double careerYears,
             List<String> jobIds,
             List<String> jobGradeIds,
-            List<String> skillsetIds
+            List<String> skillsetIds,
+            List<SkillsetLevel> skillsetLevels
     ) {
         public Employee {
             requireText(employeeId, "employeeId");
@@ -46,11 +49,50 @@ public record CareerGraph(
             jobIds = sortedIds(jobIds, "jobIds");
             jobGradeIds = sortedIds(jobGradeIds, "jobGradeIds");
             skillsetIds = sortedIds(skillsetIds, "skillsetIds");
+            skillsetLevels = skillsetLevels == null ? List.of() : skillsetLevels.stream()
+                    .sorted(java.util.Comparator.comparing(SkillsetLevel::skillsetId)).toList();
+            requireUnique(skillsetLevels, SkillsetLevel::skillsetId, "스킬셋 숙련도");
+        }
+
+        /** 스킬셋 숙련도가 없는 직원. */
+        public Employee(String employeeId, String name, Double careerYears, List<String> jobIds,
+                        List<String> jobGradeIds, List<String> skillsetIds) {
+            this(employeeId, name, careerYears, jobIds, jobGradeIds, skillsetIds, List.of());
         }
 
         /** 직무 정보가 없는 직원. */
         public Employee(String employeeId, String name, Double careerYears) {
             this(employeeId, name, careerYears, List.of(), List.of(), List.of());
+        }
+    }
+
+    /**
+     * 스킬셋 하나의 숙련도. 직무 표에 같은 스킬셋이 여러 번 나오면 {@link #stronger}로 하나만 남긴다.
+     *
+     * @param level        숙련도 1~5
+     * @param careerMonths 그 직무 경력(개월). 모르면 {@code null}
+     * @param jobGradeId   직무등급 ID. 모르면 {@code null}
+     */
+    public record SkillsetLevel(String skillsetId, String jobId, int level, Integer careerMonths,
+                                String jobGradeId) {
+        public SkillsetLevel {
+            requireText(skillsetId, "skillsetId");
+            if (level < 1 || level > 5) {
+                throw new IllegalArgumentException("스킬셋 숙련도는 1~5여야 합니다: " + skillsetId + " " + level);
+            }
+            if (careerMonths != null && careerMonths < 0) {
+                throw new IllegalArgumentException("직무 경력은 0 이상이어야 합니다: " + skillsetId);
+            }
+        }
+
+        /** 숙련도가 높은 쪽, 같으면 직무 경력이 긴 쪽. */
+        public static SkillsetLevel stronger(SkillsetLevel first, SkillsetLevel second) {
+            if (first.level() != second.level()) {
+                return first.level() > second.level() ? first : second;
+            }
+            int firstMonths = first.careerMonths() == null ? -1 : first.careerMonths();
+            int secondMonths = second.careerMonths() == null ? -1 : second.careerMonths();
+            return secondMonths > firstMonths ? second : first;
         }
     }
 
@@ -131,13 +173,18 @@ public record CareerGraph(
         }
     }
 
-    /** 보유 관계. 같은 직원·기술은 하나이며 근거가 된 원문 행을 모두 모은다. */
+    /**
+     * 보유 관계. 같은 직원·기술은 하나이며 근거가 된 원문 행을 모두 모은다.
+     *
+     * @param proficiency 보유기술 표의 숙련도 1(하)~3(상). 프로젝트 기술이거나 모르면 {@code null}
+     */
     public record SkillLink(
             Skill skill,
             SkillOrigin origin,
             List<String> sourceRowIds,
             FactSource source,
-            Double confidence
+            Double confidence,
+            Integer proficiency
     ) {
         public SkillLink {
             Objects.requireNonNull(skill, "skill");
@@ -148,7 +195,29 @@ public record CareerGraph(
             if (sourceRowIds.isEmpty()) {
                 throw new IllegalArgumentException("보유기술에는 원문 행이 필요합니다: " + skill.skillId());
             }
+            if (proficiency != null && (proficiency < 1 || proficiency > 3)) {
+                throw new IllegalArgumentException("보유기술 숙련도는 1~3이어야 합니다: " + skill.skillId());
+            }
         }
+
+        /** 숙련도가 없는 보유 관계. */
+        public SkillLink(Skill skill, SkillOrigin origin, List<String> sourceRowIds, FactSource source,
+                         Double confidence) {
+            this(skill, origin, sourceRowIds, source, confidence, null);
+        }
+    }
+
+    /** 보유기술 표의 숙련도(상·중·하, HIGH·MEDIUM·LOW)를 1~3으로 바꾼다. 모르는 값은 {@code null}. */
+    public static Integer proficiency(String value) {
+        if (value == null) {
+            return null;
+        }
+        return switch (value.strip().toUpperCase(java.util.Locale.ROOT)) {
+            case "상", "HIGH" -> 3;
+            case "중", "MEDIUM" -> 2;
+            case "하", "LOW" -> 1;
+            default -> null;
+        };
     }
 
     /** 보유기술이 나온 곳. */
