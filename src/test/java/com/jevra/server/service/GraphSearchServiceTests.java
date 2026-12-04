@@ -180,7 +180,7 @@ class GraphSearchServiceTests {
 
     @Test
     void tellsThatOtherPurposesArePlanned() {
-        for (String intent : List.of("available_staff", "growth_check", "skill_distribution")) {
+        for (String intent : List.of("available_staff", "skill_distribution")) {
             var response = service.search(request(intent, skills("S001"), Target.EMPTY, null), HR);
 
             assertThat(response.status()).isEqualTo(Status.PLANNED);

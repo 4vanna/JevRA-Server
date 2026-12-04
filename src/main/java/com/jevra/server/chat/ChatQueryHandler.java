@@ -59,7 +59,7 @@ public class ChatQueryHandler {
             results = ranked;
         }
         return new ChatResponse.Answer("answer", found.status(), found.message(), conditions(query),
-                objects(query.get("resolved")), results, graph);
+                objects(query.get("resolved")), results, graph, found.compare());
     }
 
     /** AI 응답이 약속한 모양이 아니면 사용자 잘못이 아니므로 AI 오류로 알린다. */
