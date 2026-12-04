@@ -5,7 +5,6 @@ import static org.hamcrest.Matchers.containsInAnyOrder;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -17,8 +16,11 @@ import com.jevra.server.graph.CareerGraph.FactSource;
 import com.jevra.server.graph.CareerGraph.Participation;
 import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.GraphSyncService;
+import com.jevra.server.service.GraphSearchCall;
+import com.jevra.server.service.GraphSearchService;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
+import jakarta.validation.Validator;
 import java.time.LocalDate;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -33,13 +35,13 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.testcontainers.neo4j.Neo4jContainer;
 import org.testcontainers.utility.DockerImageName;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * 역할 4종 × 프로필·그래프·검색 API 권한 매트릭스 (#84, NFR-02).
@@ -74,6 +76,15 @@ class AccessScopeMatrixTests {
 
     @Autowired
     AccessTokenIssuer tokens;
+
+    @Autowired
+    GraphSearchService searchService;
+
+    @Autowired
+    JsonMapper jsonMapper;
+
+    @Autowired
+    Validator validator;
 
     @Autowired
     GraphSyncService sync;
@@ -184,8 +195,10 @@ class AccessScopeMatrixTests {
         }
     }
 
+    /** 검색은 챗봇 질의 안에서 서비스로 직접 호출된다 (HTTP 주소 없음). */
     private ResultActions search(Viewer viewer, String body) throws Exception {
-        return perform(viewer, post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body))
+        return new GraphSearchCall(searchService, jsonMapper, validator)
+                .search(new com.jevra.server.service.Viewer(viewer.role(), viewer.employeeId()), body)
                 .andExpect(status().isOk());
     }
 

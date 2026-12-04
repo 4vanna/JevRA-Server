@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 그래프 검색 ({@code POST /api/graph/search}, 챗봇 조회). 모든 목적에서 로그인 사용자의 조회 범위 밖 직원은
+ * 그래프 검색 (챗봇 질의 {@code POST /api/v1/chat} 안에서 호출, 별도 HTTP 주소 없음). 모든 목적에서 로그인 사용자의 조회 범위 밖 직원은
  * 결과·그래프·랭킹 근거에 나오지 않는다 (HR·PM 전사, 팀장 담당 팀원과 본인, 직원 본인).
  */
 @Service

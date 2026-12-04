@@ -185,9 +185,9 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 - 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
 - [역할별 조회 범위](#역할별-조회-범위) 밖 직원은 노드·관계·이웃 수·`degree`에서 빠집니다. 범위 밖 직원 노드를 상세·이웃 확장·`centerNodeId`로 직접 열면 403(`AUTH_FORBIDDEN`)입니다.
 
-## 그래프 검색 API
+## 그래프 검색 (챗봇 내부)
 
-`POST /api/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다.
+별도 HTTP 주소는 없습니다. [챗봇 API](#챗봇-api)(`POST /api/v1/chat`)에서 AI가 질문을 해석해 `query`(JevRA-AI `docs/chatbot_query.md`)를 돌려주면, 서버가 `GraphSearchService`로 로그인 사용자의 조회 범위 안에서 검색합니다. 아래는 목적(`intent`)별 조회 내용입니다.
 
 | intent | 조회 |
 |---|---|
@@ -198,7 +198,7 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `short_term_support` | 로그인한 팀장이 지금 맡은 팀의 현재 팀원(본인 제외) 중 조건에 맞고 투입 가능한 직원. 시점이 없으면 이번 달 기준. 팀장이 아니거나 현재 팀원이 없으면 `status: NO_TEAM`, 안내 `message`, 빈 결과 |
 | `available_staff`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
-- 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
+- 검색 결과: `{status, message, results, graph}` (챗봇 답변에 그대로 담깁니다). `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
 - 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
 - `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
