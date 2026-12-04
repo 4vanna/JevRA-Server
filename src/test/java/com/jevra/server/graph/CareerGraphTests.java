@@ -135,7 +135,7 @@ class CareerGraphTests {
         assertThatThrownBy(() -> new CareerGraph.SkillsetLevel("SS10", null, 6, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(CareerGraph.proficiency("상")).isEqualTo(3);
-        assertThat(CareerGraph.proficiency("LOW")).isEqualTo(1);
+        assertThat(CareerGraph.proficiency("하")).isEqualTo(1);
         assertThat(CareerGraph.proficiency("모름")).isNull();
     }
 
