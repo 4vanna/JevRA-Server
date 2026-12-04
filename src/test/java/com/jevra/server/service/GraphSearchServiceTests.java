@@ -179,8 +179,26 @@ class GraphSearchServiceTests {
     }
 
     @Test
+    void findsAvailableStaffWithinTheViewersScope() {
+        when(teamMembers.currentMembers("V100")).thenReturn(List.of("V101"));
+
+        var response = service.search(request("available_staff", skills("S001"), Target.EMPTY, null), LEADER);
+
+        assertThat(response.status()).isEqualTo(Status.OK);
+        // 단기 지원과 달리 팀원만이 아니라 조회 범위 전체(팀장은 팀원과 본인)에서 찾는다.
+        assertThat(parameters(Query.EMPLOYEE_SEARCH))
+                .containsEntry("skillIds", List.of("S001"))
+                .containsEntry("availableBy", YearMonth.now(ZoneId.of("Asia/Seoul")).toString());
+        assertThat((List<Object>) parameters(Query.EMPLOYEE_SEARCH).get("employeeIds")).containsExactlyInAnyOrder("V100", "V101");
+
+        clearInvocations(repository);
+        service.search(request("available_staff", skills("S001"), Target.EMPTY, null), HR);
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("employeeIds", null);
+    }
+
+    @Test
     void tellsThatOtherPurposesArePlanned() {
-        for (String intent : List.of("available_staff", "growth_check", "skill_distribution")) {
+        for (String intent : List.of("growth_check", "skill_distribution")) {
             var response = service.search(request(intent, skills("S001"), Target.EMPTY, null), HR);
 
             assertThat(response.status()).isEqualTo(Status.PLANNED);

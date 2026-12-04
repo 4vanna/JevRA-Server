@@ -196,7 +196,8 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
 | `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
 | `short_term_support` | 로그인한 팀장이 지금 맡은 팀의 현재 팀원(본인 제외) 중 조건에 맞고 투입 가능한 직원. 시점이 없으면 이번 달 기준. 팀장이 아니거나 현재 팀원이 없으면 `status: NO_TEAM`, 안내 `message`, 빈 결과 |
-| `available_staff`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+| `available_staff` | [역할별 조회 범위](#역할별-조회-범위) 안에서 조건에 맞고 투입 시점(`filters.availability`)에 투입 가능한 직원. 시점이 없으면 이번 달 기준. 투입 일정 데이터가 없어 참여 기록으로 추정 |
+| `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
 - 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
 - 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
