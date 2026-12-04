@@ -1,5 +1,6 @@
 package com.jevra.server.profile;
 
+import com.jevra.server.profile.dto.EmployeeProfileMarkdownResponse;
 import com.jevra.server.profile.dto.LatestMarkdownResponse;
 import com.jevra.server.profile.dto.ProfileSubmissionCreateResponse;
 import com.jevra.server.profile.dto.ProfileSubmissionDetailResponse;
@@ -32,17 +33,52 @@ public class ProfileSubmissionService {
     private final ProfileFileRepository profileFileRepository;
     private final ProfileFileStorage profileFileStorage;
     private final TransactionTemplate transactionTemplate;
+    private final ProfileAccessScope accessScope;
 
     public ProfileSubmissionService(
             ProfileSubmissionRepository submissionRepository,
             ProfileFileRepository profileFileRepository,
             ProfileFileStorage profileFileStorage,
-            TransactionTemplate transactionTemplate
+            TransactionTemplate transactionTemplate,
+            ProfileAccessScope accessScope
     ) {
         this.submissionRepository = submissionRepository;
         this.profileFileRepository = profileFileRepository;
         this.profileFileStorage = profileFileStorage;
         this.transactionTemplate = transactionTemplate;
+        this.accessScope = accessScope;
+    }
+
+    /**
+     * 다른 구성원의 승인(활성) 경력 Markdown 조회 (#119, JEV-173). 그래프 노드 상세의 경력 기술서 전체 보기에 쓴다.
+     *
+     * <p>진행 중인 제출본은 본인·검토자 화면에서만 보므로 여기서는 활성 {@code profile_file} 원본만 반환한다.
+     * 조회 범위는 그래프·직원 상세와 같다: {@code HR}·{@code PM} 전사, {@code TEAM_LEAD} 팀원과 본인,
+     * {@code EMPLOYEE} 본인만. 없는 구성원은 {@code 404}, 범위 밖은 {@code 403}, 승인본이 없으면 {@code markdown = null}.
+     */
+    @Transactional(readOnly = true)
+    public EmployeeProfileMarkdownResponse getEmployeeProfileMarkdown(Jwt principal, String employeeId) {
+        String targetId = employeeId == null ? null : employeeId.strip();
+        if (targetId == null || targetId.isEmpty()) {
+            throw ProfileFileException.badRequest("CLIENT_VALIDATION_ERROR", "employeeId는 필수입니다.");
+        }
+        if (!profileFileRepository.employeeExists(targetId)) {
+            throw ProfileFileException.employeeNotFound(targetId);
+        }
+        if (!accessScope.resolve(principal).allows(targetId)) {
+            throw ProfileFileException.forbidden("해당 구성원의 경력 기술서에 접근할 권한이 없습니다.");
+        }
+
+        return profileFileRepository.findActiveFileForMarkdown(targetId)
+                .filter(file -> file.storagePath() != null && !file.storagePath().isBlank())
+                .map(file -> new EmployeeProfileMarkdownResponse(
+                        targetId,
+                        file.fileId(),
+                        file.sha256(),
+                        new String(profileFileStorage.load(file.storagePath()), StandardCharsets.UTF_8),
+                        file.uploadedAt()
+                ))
+                .orElseGet(() -> new EmployeeProfileMarkdownResponse(targetId, null, null, null, null));
     }
 
     /**

@@ -13,12 +13,16 @@ import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -36,6 +40,8 @@ public class GraphSearchService {
     private final GraphSearchRepository repository;
     private final TeamMemberRepository teamMembers;
     private final ProfileAccessScope accessScope;
+    /** 성장 점검 비교군 순서를 섞는다. */
+    private final Random random = new Random();
 
     public GraphSearchService(GraphSearchRepository repository, TeamMemberRepository teamMembers,
                               ProfileAccessScope accessScope) {
@@ -53,6 +59,7 @@ public class GraphSearchService {
         Target target = request.target() == null ? Target.EMPTY : request.target();
         rejectInverted(filters.period(), "filters.period");
         rejectInverted(filters.availability(), "filters.availability");
+        rejectInvertedCareer(filters.minCareerYears(), filters.maxCareerYears());
         Scope scope = accessScope.resolve(viewer);
         return switch (request.intent()) {
             case "employee_search" ->
@@ -65,8 +72,9 @@ public class GraphSearchService {
             case "employee_detail" -> employeeDetail(scope, requiredEmployeeId(target));
             case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
             case "available_staff" -> availableStaff(scope, filters, target, request.resultLimit());
-            // 비교·정체 기준과 집계 응답 형식이 정해지면 연결한다.
-            case "growth_check", "skill_distribution" -> GraphSearchResponse.planned();
+            case "growth_check" -> growthCheck(scope, filters, target);
+            // 집계 응답 형식이 정해지면 연결한다.
+            case "skill_distribution" -> GraphSearchResponse.planned();
             default -> throw badRequest("Unsupported intent");
         };
     }
@@ -117,6 +125,169 @@ public class GraphSearchService {
         return found(withEvidence(repository.execute(Query.EMPLOYEE_SEARCH, parameters)));
     }
 
+    /**
+     * 성장 점검: 대상 직원의 숙련도를 전사에서 같은 기술을 가진 직원들과 비교할 자료를 만든다 (판정은 앱이 한다).
+     *
+     * <p>보유기술을 물었으면 그 보유기술 숙련도(1~3)와 총 경력으로, 아니면 스킬셋 숙련도(1~5)와 그 직무 경력으로 비교한다.
+     * 스킬셋은 물은 것 중 대상이 가진 것, 없으면 대상의 직무 경력이 가장 긴 것이다.
+     * 조회 범위 밖 직원은 누구인지 알 수 없게 경력(1년 단위)과 숙련도만 보내고, 순서는 매번 섞는다.
+     */
+    private GraphSearchResponse growthCheck(Scope scope, Filters filters, Target target) {
+        if (isBlank(target.employeeName())) {
+            // 이름이 없으면 조회 범위 전체가 걸려 직원 목록이 나간다. 대상을 못 찾은 것으로 본다.
+            return found(List.of());
+        }
+        // 대상은 이름으로만 찾는다. 다른 조건(물은 기술 등)으로 걸러내면 그 기술이 없는 대상을 못 찾는다.
+        var found = repository.execute(Query.EMPLOYEE_SEARCH, conditions(scope, Filters.EMPTY, target, ALL));
+        if (found.size() != 1) {
+            // 같은 이름이 여럿이면 챗봇이 되묻는다. 없거나 범위 밖이면 빈 결과다.
+            return found(found);
+        }
+        Map<String, Object> employee = found.get(0);
+        String employeeId = (String) employee.get("employeeId");
+        var profile = repository.execute(Query.GROWTH_CHECK_TARGET, Map.of("employeeId", employeeId));
+        if (profile.isEmpty()) {
+            return found(List.of());
+        }
+        var row = profile.get(0);
+        var results = List.<Map<String, Object>>of(employee);
+
+        if (!ids(filters.memberSkillIds()).isEmpty()) {
+            // 보유기술을 물었으면 그 기술로만 비교한다. 보유자가 없다고 스킬셋으로 바꾸면 물은 것과 다른 비교가 된다.
+            var memberSkill = memberSkillBasis(filters, employeeId, row);
+            return GraphSearchResponse.compared(results, memberSkill == null
+                    ? notEnough("MEMBER_SKILL", null, NO_HOLDERS)
+                    : memberSkill.compare(scope, employeeId, row, random));
+        }
+        var skillset = skillsetBasis(filters, row);
+        if (skillset == null) {
+            return GraphSearchResponse.compared(results, notEnough(null, null, NO_LEVEL));
+        }
+        return GraphSearchResponse.compared(results, skillset.compare(scope, employeeId, row, random));
+    }
+
+    /** 비교군이 이보다 적으면 범위 밖 직원을 짐작할 수 있어 비교하지 않는다. */
+    static final int MIN_HOLDERS = 5;
+    static final String TOO_FEW_HOLDERS = "같은 기술을 가진 사람이 적어서 비교할 수 없어요.";
+    static final String NO_LEVEL = "이 직원은 비교할 숙련도 정보가 없어요.";
+    public static final String NO_HOLDERS = "물어본 기술을 가진 사람이 없어서 비교할 수 없어요.";
+    public static final String NO_CAREER = "이 직원은 비교할 경력 정보가 없어요.";
+
+    /** 비교 기준 하나. {@code targetLevel}이 0이면 대상은 그 보유기술이 없다. */
+    private record Basis(String kind, String id, String jobId, Double targetYears,
+                         int targetLevel, String targetGrade, List<Map<String, Object>> holders) {
+
+        Map<String, Object> compare(Scope scope, String employeeId, Map<String, Object> row, Random random) {
+            if (targetYears == null) {
+                // 비교군도 경력이 없는 사람은 빼므로, 대상도 경력이 없으면 같은 축에 놓을 수 없다.
+                return notEnough(kind, skillset(), NO_CAREER);
+            }
+            var others = holders.stream().filter(holder -> !employeeId.equals(holder.get("employeeId"))).toList();
+            if (others.size() < MIN_HOLDERS) {
+                return notEnough(kind, skillset(), TOO_FEW_HOLDERS);
+            }
+            var points = new ArrayList<Map<String, Object>>();
+            for (var holder : others) {
+                double years = ((Number) holder.get("years")).doubleValue();
+                int level = ((Number) holder.get("level")).intValue();
+                var point = new LinkedHashMap<String, Object>();
+                if (scope.allows((String) holder.get("employeeId"))) {
+                    point.put("id", holder.get("employeeId"));
+                    point.put("name", holder.get("name"));
+                    point.put("years", oneDecimal(years));
+                    point.put("level", level);
+                    point.put("grade", holder.get("grade"));
+                } else {
+                    // 범위 밖: 누구인지 알 수 없게 ID·이름·직무등급을 빼고 경력은 1년 단위로 반올림한다.
+                    point.put("years", (int) Math.round(years));
+                    point.put("level", level);
+                }
+                points.add(point);
+            }
+            Collections.shuffle(points, random);
+            var target = new LinkedHashMap<String, Object>();
+            target.put("id", employeeId);
+            target.put("name", row.get("name"));
+            target.put("years", oneDecimal(targetYears));
+            target.put("level", targetLevel);
+            target.put("grade", targetGrade);
+            var compare = new LinkedHashMap<String, Object>();
+            compare.put("status", "OK");
+            compare.put("basis", kind);
+            compare.put("skillset", skillset());
+            compare.put("target", target);
+            compare.put("holders", List.copyOf(points));
+            return compare;
+        }
+
+        Map<String, Object> skillset() {
+            var skillset = new LinkedHashMap<String, Object>();
+            skillset.put("id", id);
+            skillset.put("jobId", jobId);
+            return skillset;
+        }
+    }
+
+    private static Map<String, Object> notEnough(String kind, Map<String, Object> skillset, String message) {
+        var compare = new LinkedHashMap<String, Object>();
+        compare.put("status", "NOT_ENOUGH");
+        compare.put("message", message);
+        compare.put("basis", kind);
+        compare.put("skillset", skillset);
+        compare.put("target", null);
+        compare.put("holders", List.of());
+        return compare;
+    }
+
+    /** 물은 보유기술 중 전사에 숙련도가 있는 첫 번째. 하나도 없으면 null이다. 대상이 없으면 숙련도 0으로 둔다. */
+    private Basis memberSkillBasis(Filters filters, String employeeId, Map<String, Object> row) {
+        for (String id : ids(filters.memberSkillIds())) {
+            var holders = holders("MEMBER_SKILL", id);
+            if (holders.isEmpty()) {
+                continue;
+            }
+            int level = maps(row.get("memberSkills")).stream()
+                    .filter(skill -> id.equals(skill.get("memberSkillId")))
+                    .map(skill -> ((Number) skill.get("proficiency")).intValue()).findFirst().orElse(0);
+            Double years = row.get("careerYears") instanceof Number value ? value.doubleValue() : null;
+            return new Basis("MEMBER_SKILL", id, null, years, level, null, holders);
+        }
+        return null;
+    }
+
+    /** 물은 스킬셋 중 대상이 가진 것, 없으면 대상의 직무 경력이 가장 긴 스킬셋. */
+    private Basis skillsetBasis(Filters filters, Map<String, Object> row) {
+        var skillsets = maps(row.get("skillsets"));
+        if (skillsets.isEmpty()) {
+            return null;
+        }
+        var asked = ids(filters.skillsetIds());
+        var chosen = skillsets.stream().filter(skillset -> asked.contains(skillset.get("skillsetId"))).findFirst()
+                .orElseGet(() -> skillsets.stream().max(Comparator
+                        .comparingInt((Map<String, Object> skillset) -> skillset.get("careerMonths")
+                                instanceof Number months ? months.intValue() : -1)
+                        .thenComparingInt(skillset -> ((Number) skillset.get("level")).intValue())).orElseThrow());
+        String id = (String) chosen.get("skillsetId");
+        Double years = chosen.get("careerMonths") instanceof Number months ? months.doubleValue() / 12 : null;
+        return new Basis("SKILLSET", id, (String) chosen.get("jobId"), years,
+                ((Number) chosen.get("level")).intValue(), (String) chosen.get("jobGradeId"),
+                holders("SKILLSET", id));
+    }
+
+    private List<Map<String, Object>> holders(String basis, String id) {
+        return repository.execute(Query.GROWTH_CHECK_HOLDERS, Map.of("basis", basis, "id", id));
+    }
+
+    private static double oneDecimal(double value) {
+        return Math.round(value * 10) / 10.0;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> maps(Object value) {
+        return value instanceof List<?> list ? list.stream().filter(Map.class::isInstance)
+                .map(item -> (Map<String, Object>) item).toList() : List.of();
+    }
+
     private List<Map<String, Object>> searchEmployees(Scope scope, Filters filters, Target target, int limit) {
         return repository.execute(Query.EMPLOYEE_SEARCH, conditions(scope, filters, target, limit));
     }
@@ -139,6 +310,7 @@ public class GraphSearchService {
         Map<String, Object> parameters = new LinkedHashMap<>();
         parameters.put("skillIds", ids(filters.skillIds()));
         parameters.put("memberSkillIds", ids(filters.memberSkillIds()));
+        parameters.put("personSkills", skillGroups(filters.personSkills()));
         parameters.put("skillMatch", filters.skillMatch() == null ? "all" : filters.skillMatch());
         parameters.put("roleIds", ids(filters.roleIds()));
         parameters.put("domainIds", ids(filters.domainIds()));
@@ -150,10 +322,13 @@ public class GraphSearchService {
         parameters.put("jobGradeIds", ids(filters.jobGradeIds()));
         parameters.put("teamIds", ids(filters.teamIds()));
         parameters.put("minCareerYears", filters.minCareerYears());
+        parameters.put("maxCareerYears", filters.maxCareerYears());
         parameters.put("periodFrom", filters.period() == null ? null : text(filters.period().from()));
         parameters.put("periodTo", filters.period() == null ? null : text(filters.period().to()));
         parameters.put("availableBy", availableBy(filters.availability()));
-        parameters.put("endedBefore", filters.projectStatus() == null ? null : LocalDate.now(SEOUL).toString());
+        String today = LocalDate.now(SEOUL).toString();
+        parameters.put("endedBefore", "ended".equals(filters.projectStatus()) ? today : null);
+        parameters.put("ongoingAt", "ongoing".equals(filters.projectStatus()) ? today : null);
         parameters.put("employeeName", isBlank(target.employeeName()) ? null : target.employeeName().strip());
         // 조회 범위. null이면 전체 직원이다.
         parameters.put("employeeIds", scope.cypherEmployeeIds());
@@ -240,6 +415,17 @@ public class GraphSearchService {
         return values == null ? List.of() : values.stream().map(String::strip).distinct().toList();
     }
 
+    private static List<List<String>> skillGroups(List<List<String>> groups) {
+        if (groups == null) {
+            return List.of();
+        }
+        return groups.stream()
+                .filter(Objects::nonNull)
+                .map(GraphSearchService::ids)
+                .filter(group -> !group.isEmpty())
+                .toList();
+    }
+
     private static String text(YearMonth month) {
         return month == null ? null : month.toString();
     }
@@ -258,6 +444,13 @@ public class GraphSearchService {
     private static void rejectInverted(Period period, String field) {
         if (period != null && period.from() != null && period.to() != null && period.from().isAfter(period.to())) {
             throw badRequest(field + ".from cannot be after " + field + ".to");
+        }
+    }
+
+    /** 경력 범위는 반개구간 [min, max) (min 이상, max 미만)이므로 min >= max는 성립할 수 없다. */
+    private static void rejectInvertedCareer(Integer minCareerYears, Integer maxCareerYears) {
+        if (minCareerYears != null && maxCareerYears != null && minCareerYears >= maxCareerYears) {
+            throw badRequest("filters.minCareerYears must be less than filters.maxCareerYears");
         }
     }
 

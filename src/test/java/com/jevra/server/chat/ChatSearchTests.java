@@ -17,6 +17,7 @@ import com.jevra.server.graph.CareerGraph.Employee;
 import com.jevra.server.graph.CareerGraph.FactSource;
 import com.jevra.server.graph.CareerGraph.Participation;
 import com.jevra.server.graph.CareerGraph.Project;
+import com.jevra.server.graph.CareerGraph.SkillsetLevel;
 import com.jevra.server.graph.GraphSyncService;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
@@ -291,14 +292,38 @@ class ChatSearchTests {
     @Test
     void tellsPlannedPurposesWithTheConditions() throws Exception {
         AI.body = """
+                {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""";
+
+        ask("기술 분포 보여줘").andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("PLANNED")))
+                .andExpect(jsonPath("$.message").isNotEmpty())
+                .andExpect(jsonPath("$.query.intent", is("skill_distribution")))
+                .andExpect(jsonPath("$.results", hasSize(0)))
+                .andExpect(jsonPath("$.compare").value(nullValue()));
+    }
+
+    @Test
+    void growthCheckAnswersWithTheComparison() throws Exception {
+        for (int i = 0; i < 6; i++) {
+            String id = "V96" + i;
+            var employee = new Employee(id, i == 0 ? "유경은" : id, 10.0, List.of("J05"), List.of("G3"),
+                    List.of("SS10"), List.of(new SkillsetLevel("SS10", "J05", 1 + i % 5, 12 * (i + 1), "G3")));
+            sync.sync(new CareerGraph(employee, List.of(), List.of()), LocalDate.of(2026, 11, 30));
+        }
+        AI.body = """
                 {"type": "query", "intent": "growth_check", "filters": {}, "target": {"employeeName": "유경은"}, "limit": 20}""";
 
         ask("유경은 성장 점검").andExpect(status().isOk())
                 .andExpect(jsonPath("$.type", is("answer")))
-                .andExpect(jsonPath("$.status", is("PLANNED")))
-                .andExpect(jsonPath("$.message").isNotEmpty())
-                .andExpect(jsonPath("$.query.intent", is("growth_check")))
-                .andExpect(jsonPath("$.results", hasSize(0)));
+                .andExpect(jsonPath("$.status", is("OK")))
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V960"))))
+                .andExpect(jsonPath("$.graph.nodes", hasSize(0)))
+                .andExpect(jsonPath("$.compare.status", is("OK")))
+                .andExpect(jsonPath("$.compare.basis", is("SKILLSET")))
+                .andExpect(jsonPath("$.compare.skillset.id", is("SS10")))
+                .andExpect(jsonPath("$.compare.target.name", is("유경은")))
+                .andExpect(jsonPath("$.compare.holders", hasSize(5)));
     }
 
     private void load(String employeeId, String name) {
