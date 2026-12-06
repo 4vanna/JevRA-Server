@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -46,10 +47,6 @@ public class SecurityConfig {
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
-            // API 문서 화면. 문서만 열리고, 문서에서 부르는 API는 Authorize에 넣은 토큰으로 인증한다.
-            "/swagger-ui.html",
-            "/swagger-ui/**",
-            "/v3/api-docs/**",
     };
 
     /**
@@ -71,7 +68,11 @@ public class SecurityConfig {
 
     @Bean
     @Order(2)
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http,
+            @Value("${springdoc.api-docs.enabled:false}") boolean apiDocsEnabled,
+            @Value("${springdoc.swagger-ui.enabled:false}") boolean swaggerUiEnabled
+    ) throws Exception {
         http
                 // 쿠키 세션을 쓰지 않고 Authorization 헤더의 토큰만 쓰므로 CSRF 보호가 필요 없다.
                 .csrf(csrf -> csrf.disable())
@@ -79,10 +80,18 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .formLogin(form -> form.disable())
                 .httpBasic(basic -> basic.disable())
-                .authorizeHttpRequests(auth -> auth
-                        .requestMatchers(HttpMethod.OPTIONS, "/**").permitAll()
-                        .requestMatchers(PUBLIC_PATHS).permitAll()
-                        .anyRequest().authenticated())
+                .authorizeHttpRequests(auth -> {
+                    auth.requestMatchers(HttpMethod.OPTIONS, "/**").permitAll();
+                    auth.requestMatchers(PUBLIC_PATHS).permitAll();
+                    // 로컬 개발에서 SWAGGER_ENABLED=true로 켠 경우에만 문서 경로를 연다. 배포 기본값은 비활성화.
+                    if (apiDocsEnabled) {
+                        auth.requestMatchers("/v3/api-docs/**").permitAll();
+                    }
+                    if (swaggerUiEnabled) {
+                        auth.requestMatchers("/swagger-ui.html", "/swagger-ui/**").permitAll();
+                    }
+                    auth.anyRequest().authenticated();
+                })
                 .oauth2ResourceServer(oauth2 -> oauth2
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter())));
         return http.build();

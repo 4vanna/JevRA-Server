@@ -11,12 +11,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** API 문서(Swagger UI)는 토큰 없이 열리고, 앱용 /api/v1/** 만 싣는다 (#141, JEV-197). */
+/** SWAGGER_ENABLED=true로 켠 경우 API 문서(Swagger UI)가 토큰 없이 열리고 /api/v1/** 만 싣는지 검증한다 (#141, JEV-197). */
 @SpringBootTest
 @AutoConfigureMockMvc
 @Import(TestcontainersConfiguration.class)
+@TestPropertySource(properties = {
+        "springdoc.api-docs.enabled=true",
+        "springdoc.swagger-ui.enabled=true"
+})
 class ApiDocsTests {
 
     @Autowired
