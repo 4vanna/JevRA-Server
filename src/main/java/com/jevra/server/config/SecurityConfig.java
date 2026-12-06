@@ -46,6 +46,10 @@ public class SecurityConfig {
             "/api/v1/auth/login",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
+            // API 문서 화면. 문서만 열리고, 문서에서 부르는 API는 Authorize에 넣은 토큰으로 인증한다.
+            "/swagger-ui.html",
+            "/swagger-ui/**",
+            "/v3/api-docs/**",
     };
 
     /**
