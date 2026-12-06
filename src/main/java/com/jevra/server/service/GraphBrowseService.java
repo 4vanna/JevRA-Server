@@ -12,6 +12,7 @@ import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -109,12 +110,113 @@ public class GraphBrowseService {
         for (var row : rows) {
             if (row.get("id") instanceof String id && row.get("type") instanceof String type) {
                 int degree = row.get("degree") instanceof Number number ? number.intValue() : 0;
-                nodes.add(new GraphOverviewResponse.Node(id, type,
-                        row.get("label") instanceof String label ? label : id, degree));
+                String label = row.get("label") instanceof String text ? text : id;
+                nodes.add("EMPLOYEE".equals(type)
+                        ? employeeOverviewNode(id, label, degree, row)
+                        : new GraphOverviewResponse.Node(id, type, label, degree));
                 counts.merge(type, 1, Integer::sum);
             }
         }
         return new GraphOverviewResponse(List.copyOf(nodes), counts);
+    }
+
+    /**
+     * 직원 노드의 산점도 지표(m, 스킬셋, 보유기술, 참여 목록)를 조립한다.
+     * 주력 스킬셋은 직무 경력이 가장 긴 것(같으면 숙련도가 높은 것)으로 고른다 (성장 점검과 같은 기준).
+     */
+    private static GraphOverviewResponse.Node employeeOverviewNode(
+            String id, String label, int degree, Map<String, Object> row) {
+        List<String> rawSsIds = texts(row.get("ssIds"));
+        List<Integer> rawSsLevels = integers(row.get("ssLevels"));
+        List<Integer> rawSsMonths = integers(row.get("ssCareerMonths"));
+        int ssCount = Math.min(rawSsIds.size(), rawSsLevels.size());
+        var ssIds = new ArrayList<String>(ssCount);
+        var ssLevels = new ArrayList<Integer>(ssCount);
+        var ssYears = new ArrayList<Double>(ssCount);
+        int primaryIndex = -1;
+        int bestMonths = Integer.MIN_VALUE;
+        int bestLevel = Integer.MIN_VALUE;
+        for (int i = 0; i < ssCount; i++) {
+            int level = rawSsLevels.get(i);
+            int months = i < rawSsMonths.size() ? rawSsMonths.get(i) : -1;
+            ssIds.add(rawSsIds.get(i));
+            ssLevels.add(level);
+            ssYears.add(months >= 0 ? oneDecimal(months / 12.0) : null);
+            if (months > bestMonths || (months == bestMonths && level > bestLevel)) {
+                bestMonths = months;
+                bestLevel = level;
+                primaryIndex = i;
+            }
+        }
+
+        var pfIds = new ArrayList<String>();
+        var pfLevels = new ArrayList<Integer>();
+        int pfSum = 0;
+        if (row.get("profileSkills") instanceof List<?> values) {
+            for (Object value : values) {
+                if (value instanceof Map<?, ?> skill
+                        && skill.get("id") instanceof String skillId
+                        && skill.get("level") instanceof Number proficiency) {
+                    int level = proficiency.intValue();
+                    pfIds.add(skillId);
+                    pfLevels.add(level);
+                    pfSum += level;
+                }
+            }
+        }
+
+        var parts = new ArrayList<GraphOverviewResponse.Participation>();
+        if (row.get("parts") instanceof List<?> values) {
+            for (Object value : values) {
+                if (value instanceof Map<?, ?> part && part.get("p") instanceof String projectId) {
+                    parts.add(new GraphOverviewResponse.Participation(
+                            projectId,
+                            texts(part.get("skillIds")),
+                            part.get("start") instanceof String start ? start : null,
+                            part.get("end") instanceof String end ? end : null));
+                }
+            }
+        }
+
+        Integer primaryLevel = primaryIndex >= 0 ? ssLevels.get(primaryIndex) : null;
+        Double primaryYears = primaryIndex >= 0 ? ssYears.get(primaryIndex) : null;
+        Double skillAvg = pfLevels.isEmpty() ? null : twoDecimals((double) pfSum / pfLevels.size());
+        Double career = row.get("careerYears") instanceof Number value ? value.doubleValue() : null;
+        var metrics = new GraphOverviewResponse.Metrics(primaryLevel, primaryYears, skillAvg, career);
+
+        return new GraphOverviewResponse.Node(
+                id,
+                "EMPLOYEE",
+                label,
+                degree,
+                metrics,
+                List.copyOf(ssIds),
+                List.copyOf(ssLevels),
+                // 모르는 직무 경력(-1)은 null로 남겨야 인덱스가 유지된다.
+                Collections.unmodifiableList(ssYears),
+                List.copyOf(pfIds),
+                List.copyOf(pfLevels),
+                List.copyOf(parts));
+    }
+
+    private static List<String> texts(Object value) {
+        return value instanceof List<?> list
+                ? list.stream().filter(String.class::isInstance).map(String.class::cast).toList()
+                : List.of();
+    }
+
+    private static List<Integer> integers(Object value) {
+        return value instanceof List<?> list
+                ? list.stream().filter(Number.class::isInstance).map(n -> ((Number) n).intValue()).toList()
+                : List.of();
+    }
+
+    private static double oneDecimal(double value) {
+        return Math.round(value * 10) / 10.0;
+    }
+
+    private static double twoDecimals(double value) {
+        return Math.round(value * 100) / 100.0;
     }
 
     public GraphNodeDetailResponse detail(Scope scope, String nodeId) {
