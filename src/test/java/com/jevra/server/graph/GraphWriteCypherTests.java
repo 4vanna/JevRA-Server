@@ -18,27 +18,24 @@ import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 import org.neo4j.driver.exceptions.ClientException;
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import org.springframework.core.io.ClassPathResource;
-import org.testcontainers.neo4j.Neo4jContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /** 쓰기용 Cypher를 배포 환경과 같은 버전의 Neo4j에서 실행해 확인한다. */
 class GraphWriteCypherTests {
-    private static final Neo4jContainer NEO4J = new Neo4jContainer(DockerImageName.parse("neo4j:5.26.32"));
     private static final String LOAD_DATE = "2026-11-30";
     private static Driver driver;
 
     @BeforeAll
     static void start() {
-        NEO4J.start();
-        driver = GraphDatabase.driver(NEO4J.getBoltUrl(), AuthTokens.basic("neo4j", NEO4J.getAdminPassword()));
+        var neo4j = Neo4jTestcontainersConfiguration.container();
+        driver = GraphDatabase.driver(neo4j.getBoltUrl(), AuthTokens.basic("neo4j", neo4j.getAdminPassword()));
         createConstraints();
     }
 
     @AfterAll
     static void stop() {
         driver.close();
-        NEO4J.stop();
     }
 
     @BeforeEach

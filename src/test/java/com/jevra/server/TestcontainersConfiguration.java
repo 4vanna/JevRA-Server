@@ -1,16 +1,18 @@
 package com.jevra.server;
 
 import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Bean;
+import org.springframework.test.context.DynamicPropertyRegistrar;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
 
 /**
- * 통합 테스트용 Testcontainers PostgreSQL(pgvector PG18) 설정.
+ * 통합 테스트용 공유 PostgreSQL(18 + pgvector) Testcontainers 설정.
  *
- * <p>RDS와 동일한 PostgreSQL 18 + pgvector 이미지를 사용하며,
- * {@code @ServiceConnection}으로 DataSource와 Flyway 연결 정보를 자동 주입한다.
+ * <p>컨텍스트마다 컨테이너를 새로 띄우지 않고 테스트 JVM당 1개를 지연 기동해 공유한다.
+ * 컨테이너를 {@code @Bean}으로 직접 노출하면 {@code destroyMethod = ""}여도 Spring Boot가
+ * {@code @DirtiesContext} 종료 시 {@code Startable.stop()}을 호출해 재기동 포트가 바뀌므로,
+ * {@link DynamicPropertyRegistrar}로 접속 정보만 주입하고 종료 정리는 Ryuk에 맡긴다.
  */
 @TestConfiguration(proxyBeanMethods = false)
 public class TestcontainersConfiguration {
@@ -18,9 +20,21 @@ public class TestcontainersConfiguration {
     private static final DockerImageName PGVECTOR_PG18 =
             DockerImageName.parse("pgvector/pgvector:pg18").asCompatibleSubstituteFor("postgres");
 
+    private static final class Holder {
+        static final PostgreSQLContainer INSTANCE = new PostgreSQLContainer(PGVECTOR_PG18);
+
+        static {
+            INSTANCE.start();
+        }
+    }
+
     @Bean
-    @ServiceConnection
-    PostgreSQLContainer postgresContainer() {
-        return new PostgreSQLContainer(PGVECTOR_PG18);
+    DynamicPropertyRegistrar postgresProperties() {
+        PostgreSQLContainer pg = Holder.INSTANCE;
+        return registry -> {
+            registry.add("spring.datasource.url", pg::getJdbcUrl);
+            registry.add("spring.datasource.username", pg::getUsername);
+            registry.add("spring.datasource.password", pg::getPassword);
+        };
     }
 }

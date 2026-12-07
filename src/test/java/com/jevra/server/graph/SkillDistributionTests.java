@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 
 import com.jayway.jsonpath.JsonPath;
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.graph.CareerGraph.Client;
@@ -32,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /** 역량 분포 집계(skill_distribution)를 실제 Neo4j·PostgreSQL로 검증한다. */
 @SpringBootTest
-@Import({TestcontainersConfiguration.class, GraphSyncServiceTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class SkillDistributionTests {
     private static final LocalDate LOAD_DATE = LocalDate.of(2026, 11, 30);
 
