@@ -118,22 +118,25 @@ class EmployeeSearchAndHoldersApiTests {
         String grade = ensureJobGrade("G3", "Senior", 3);
         String ss1 = seedSkillset(job1, "JavaDev-" + tag);
         String ss2 = seedSkillset(job2, "DataEng-" + tag);
+        String cert1 = seedCertification("CKA-" + tag);
+        String cert2 = seedCertification("AWS-SAA-" + tag);
 
         String f1 = seedProfileFile(emp1, hr.id());
         String row1 = seedSourceRow(f1, emp1, 1);
         String dec1 = seedDecision(row1, "project", 0, "P1", p1);
-        // emp1: s1 in P1(2024-01~2024-12, c1/d1, rAA), ms2 in currentSkills only, job1/ss1
+        // emp1: s1 in P1(2024-01~2024-12, c1/d1, rAA), ms2 in currentSkills only, job1/ss1, cert1
         String part1 = seedParticipation(emp1, p1, LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31),
                 null, null, false, row1, dec1, f1);
         seedParticipationRole(part1, rAA);
         seedParticipationSkill(part1, s1);
         seedEmployeeSkill(emp1, ms2, "HIGH");
         seedEmployeeJobSkillset(emp1, grade, ss1, 4, 48, row1, f1);
+        seedEmployeeCertification(emp1, cert1, f1);
 
         String f2 = seedProfileFile(emp2, hr.id());
         String row2 = seedSourceRow(f2, emp2, 1);
         String dec2 = seedDecision(row2, "project", 0, "P2", p2);
-        // emp2: s1 + s2 together in P2(2024-01~2024-12, c2/d2, rDA), plus P3 open-end (end null), job2/ss2
+        // emp2: s1 + s2 together in P2(2024-01~2024-12, c2/d2, rDA), plus P3 open-end (end null), job2/ss2, cert2
         String part2 = seedParticipation(emp2, p2, LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31),
                 null, null, false, row2, dec2, f2);
         seedParticipationRole(part2, rDA);
@@ -144,6 +147,7 @@ class EmployeeSearchAndHoldersApiTests {
         seedParticipationRole(part2Open, rAA);
         seedEmployeeSkill(emp2, ms1, "MEDIUM");
         seedEmployeeJobSkillset(emp2, grade, ss2, 3, 24, row2, f2);
+        seedEmployeeCertification(emp2, cert2, f2);
 
         String f3 = seedProfileFile(empOther, hr.id());
         String row3 = seedSourceRow(f3, empOther, 1);
@@ -225,17 +229,62 @@ class EmployeeSearchAndHoldersApiTests {
                 .andExpect(jsonPath("$.applied.filters.jobIds[0]").value(job1))
                 .andExpect(jsonPath("$.unapplied.length()").value(0));
 
-        // 8) certificationIds + 모르는 칸 → 400이 아니라 200 + unapplied
+        // 7-1) certificationIds (OR) 지원
         mockMvc.perform(post("/api/v1/employees/search")
                         .header(HttpHeaders.AUTHORIZATION, hrToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"filters": {"jobIds": ["%s"], "certificationIds": ["CE01"], "futureFlag": true}}
+                                {"filters": {"certificationIds": ["%s"]}}
+                                """.formatted(cert1)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].employeeId").value(emp1))
+                .andExpect(jsonPath("$.applied.filters.certificationIds[0]").value(cert1))
+                .andExpect(jsonPath("$.unapplied.length()").value(0));
+
+        assertThat(searchIds(hrToken, """
+                {"filters": {"certificationIds": ["%s", "%s"]}}
+                """.formatted(cert1, cert2)))
+                .containsExactly(emp1, emp2);
+
+        // 7-2) teamIds (OR) 지원 + TEAM_LEAD 권한 범위 교집합
+        mockMvc.perform(post("/api/v1/employees/search")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"filters": {"teamIds": ["%s"]}}
+                                """.formatted(teamA)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.applied.filters.teamIds[0]").value(teamA))
+                .andExpect(jsonPath("$.unapplied.length()").value(0));
+
+        assertThat(searchIds(hrToken, """
+                {"filters": {"teamIds": ["%s"]}}
+                """.formatted(teamB)))
+                .containsExactly(empOther);
+
+        assertThat(searchIds(hrToken, """
+                {"filters": {"teamIds": ["%s", "%s"]}}
+                """.formatted(teamA, teamB)))
+                .containsExactly(emp1, emp2, empOther);
+
+        assertThat(searchIds(bearer(teamLead), """
+                {"filters": {"teamIds": ["%s"]}}
+                """.formatted(teamB)))
+                .isEmpty();
+
+        // 8) 모르는 칸 → 400이 아니라 200 + unapplied
+        mockMvc.perform(post("/api/v1/employees/search")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"filters": {"jobIds": ["%s"], "unknownFilter": ["X"], "futureFlag": true}}
                                 """.formatted(job1)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.applied.filters", not(hasKey("certificationIds"))))
-                .andExpect(jsonPath("$.unapplied[0].field").value("certificationIds"))
+                .andExpect(jsonPath("$.applied.filters", not(hasKey("unknownFilter"))))
+                .andExpect(jsonPath("$.unapplied[0].field").value("unknownFilter"))
                 .andExpect(jsonPath("$.unapplied[0].reason").value("UNSUPPORTED"))
                 .andExpect(jsonPath("$.unapplied[1].field").value("futureFlag"))
                 .andExpect(jsonPath("$.unapplied[1].reason").value("UNSUPPORTED"));
@@ -375,6 +424,8 @@ class EmployeeSearchAndHoldersApiTests {
                 "{\"filters\": {\"skillIds\": []}}",
                 "{\"filters\": {\"skillIds\": [\" \"]}}",
                 "{\"filters\": {\"skillIds\": \"S001\"}}",
+                "{\"filters\": {\"certificationIds\": []}}",
+                "{\"filters\": {\"teamIds\": []}}",
                 "{\"filters\": {\"period\": {\"from\": \"2025-05\", \"to\": \"2025-01\"}}}",
                 "{\"filters\": {\"availability\": {\"from\": \"2025-13\", \"to\": \"2026-01\"}}}",
                 "{\"filters\": {\"minCareerYears\": -1}}",
@@ -652,6 +703,27 @@ class EmployeeSearchAndHoldersApiTests {
                 """,
                 "ejs-" + UUID.randomUUID().toString().substring(0, 12),
                 empId, jobGradeId, skillsetId, level, careerMonths, sourceRowId, sourceFileId
+        );
+    }
+
+    private String seedCertification(String name) {
+        String id = "CE" + nextNum();
+        jdbcTemplate.update(
+                "INSERT INTO certification_master (id, name, cert_type, issuer) VALUES (?, ?, '국제인증', 'Issuer')",
+                id, name
+        );
+        return id;
+    }
+
+    private void seedEmployeeCertification(String empId, String certificationId, String sourceFileId) {
+        jdbcTemplate.update("""
+                INSERT INTO employee_certification (
+                    id, employee_id, certification_id, acquired_date, source_file_id, is_active
+                )
+                VALUES (?, ?, ?, DATE '2024-03-01', ?, TRUE)
+                """,
+                "ec-" + UUID.randomUUID().toString().substring(0, 12),
+                empId, certificationId, sourceFileId
         );
     }
 

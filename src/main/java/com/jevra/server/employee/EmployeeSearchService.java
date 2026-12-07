@@ -29,7 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
  * AI 에이전트용 RDB 기반 직원 검색 서비스 ({@code POST /api/v1/employees/search}, #143, JEV-206).
  *
  * <p>규칙은 {@code JevRA-AI/src/chatbot/search.py} 및 AI 요청서(2026-12-07)를 따른다.
- * 모르는 조건 칸({@code certificationIds} 포함)은 400이 아니라 {@code unapplied}로 반환하고,
+ * 모르는 조건 칸은 400이 아니라 {@code unapplied}로 반환하고,
  * 값이 잘못된 조건만 {@code 400 CLIENT_VALIDATION_ERROR} + {@code field}로 거절한다.
  */
 @Service
@@ -91,6 +91,11 @@ public class EmployeeSearchService {
                     .filter(row -> matchesEmployeeName(row, wanted))
                     .toList();
         }
+        if (!req.teamIds().isEmpty()) {
+            candidates = candidates.stream()
+                    .filter(row -> row.teamId() != null && req.teamIds().contains(row.teamId()))
+                    .toList();
+        }
         if (candidates.isEmpty()) {
             return new EmployeeSearchResponse(List.of(), req.applied(), req.unapplied(), List.of());
         }
@@ -104,6 +109,10 @@ public class EmployeeSearchService {
                 employeeQueryService.loadCurrentSkillsByEmployee(candidateIds);
         Map<String, List<EmployeeDetailResponse.ParticipationItem>> participationsByEmp =
                 employeeQueryService.loadParticipationsByEmployee(candidateIds);
+        Map<String, List<EmployeeDetailResponse.CertificationItem>> certificationsByEmp =
+                req.certificationIds().isEmpty()
+                        ? Map.of()
+                        : employeeQueryService.loadCertificationsByEmployee(candidateIds);
 
         YearMonth askedYm = YearMonth.from(req.askedAt());
         boolean narrowApplied = reference != null || req.projectStatus() != null || req.period() != null;
@@ -171,7 +180,7 @@ public class EmployeeSearchService {
                 }
             }
 
-            // 8) jobIds / skillsetIds (각각 OR)
+            // 8) jobIds / skillsetIds / certificationIds (각각 OR)
             List<EmployeeDetailResponse.JobSkillsetItem> jobSkillsets =
                     jobSkillsetsByEmp.getOrDefault(empId, List.of());
             if (!req.jobIds().isEmpty()) {
@@ -187,6 +196,14 @@ public class EmployeeSearchService {
                         .map(EmployeeDetailResponse.JobSkillsetItem::skillsetId)
                         .anyMatch(req.skillsetIds()::contains);
                 if (!hasSkillset) {
+                    continue;
+                }
+            }
+            if (!req.certificationIds().isEmpty()) {
+                boolean hasCert = certificationsByEmp.getOrDefault(empId, List.of()).stream()
+                        .map(EmployeeDetailResponse.CertificationItem::certificationId)
+                        .anyMatch(req.certificationIds()::contains);
+                if (!hasCert) {
                     continue;
                 }
             }
@@ -566,6 +583,8 @@ public class EmployeeSearchService {
         List<String> jobIds = List.of();
         List<String> skillsetIds = List.of();
         List<String> memberSkillIds = List.of();
+        List<String> certificationIds = List.of();
+        List<String> teamIds = List.of();
         List<Map<String, List<String>>> anyOf = List.of();
         List<List<String>> personSkills = List.of();
         BigDecimal minCareerYears = null;
@@ -615,6 +634,14 @@ public class EmployeeSearchService {
                 case "memberSkillIds" -> {
                     memberSkillIds = parseIdList(value, field);
                     appliedFilters.put(key, memberSkillIds);
+                }
+                case "certificationIds" -> {
+                    certificationIds = parseIdList(value, field);
+                    appliedFilters.put(key, certificationIds);
+                }
+                case "teamIds" -> {
+                    teamIds = parseIdList(value, field);
+                    appliedFilters.put(key, teamIds);
                 }
                 case "anyOf" -> {
                     anyOf = parseAnyOf(value);
@@ -713,6 +740,8 @@ public class EmployeeSearchService {
                 jobIds,
                 skillsetIds,
                 memberSkillIds,
+                certificationIds,
+                teamIds,
                 anyOf,
                 personSkills,
                 minCareerYears,
@@ -907,6 +936,8 @@ public class EmployeeSearchService {
             List<String> jobIds,
             List<String> skillsetIds,
             List<String> memberSkillIds,
+            List<String> certificationIds,
+            List<String> teamIds,
             List<Map<String, List<String>>> anyOf,
             List<List<String>> personSkills,
             BigDecimal minCareerYears,
