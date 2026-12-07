@@ -327,7 +327,7 @@ public class StandardExportService {
 
     private List<Map<String, Object>> exportMemberSkillCatalog() {
         return jdbcClient.sql("""
-                SELECT id, skill_name, tech_category_id, skill_id
+                SELECT id, skill_name, tech_category_id
                 FROM member_skill_catalog
                 ORDER BY id ASC
                 """)
@@ -336,7 +336,6 @@ public class StandardExportService {
                     row.put("id", rs.getString("id"));
                     row.put("skill_name", rs.getString("skill_name"));
                     row.put("tech_category_id", rs.getString("tech_category_id"));
-                    row.put("skill_id", rs.getString("skill_id"));
                     return row;
                 })
                 .list();

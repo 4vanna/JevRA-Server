@@ -51,7 +51,6 @@ public record EmployeeDetailResponse(
             String memberSkillId,
             String skillName,
             String techCategory,
-            String standardSkillId,
             Integer proficiency,
             String decisionId
     ) {

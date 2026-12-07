@@ -91,9 +91,9 @@ class EmployeeSearchAndHoldersApiTests {
         String s1 = seedSkill("Java-" + tag);
         String s2 = seedSkill("Spring-" + tag);
         String s9 = seedSkill("Rust-" + tag);
-        String ms1 = seedMemberSkill("JavaMS-" + tag, tc, s1);
-        String ms2 = seedMemberSkill("SpringMS-" + tag, tc, s2);
-        String msUnused = seedMemberSkill("UnusedMS-" + tag, tc, null);
+        String ms1 = seedMemberSkill("JavaMS-" + tag, tc);
+        String ms2 = seedMemberSkill("SpringMS-" + tag, tc);
+        String msUnused = seedMemberSkill("UnusedMS-" + tag, tc);
 
         String rAA = seedRole("AA-" + tag);
         String rDA = seedRole("DA-" + tag);
@@ -122,7 +122,7 @@ class EmployeeSearchAndHoldersApiTests {
         String f1 = seedProfileFile(emp1, hr.id());
         String row1 = seedSourceRow(f1, emp1, 1);
         String dec1 = seedDecision(row1, "project", 0, "P1", p1);
-        // emp1: s1 in P1(2024-01~2024-12, c1/d1, rAA), s2 in currentSkills(ms2) only, job1/ss1
+        // emp1: s1 in P1(2024-01~2024-12, c1/d1, rAA), ms2 in currentSkills only, job1/ss1
         String part1 = seedParticipation(emp1, p1, LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31),
                 null, null, false, row1, dec1, f1);
         seedParticipationRole(part1, rAA);
@@ -159,11 +159,16 @@ class EmployeeSearchAndHoldersApiTests {
         User teamLead = createUser(Role.TEAM_LEAD, "팀장-" + tag, emp1);
         User employee = createUser(Role.EMPLOYEE, "팀원-" + tag, emp2);
 
-        // 1) skillIds AND (currentSkills.standardSkillId ∪ participation.skills): emp1, emp2, empOther 모두 포함, 사번 순
+        // 1) skillIds AND (currentSkills.memberSkillId ∪ participation.skills): 사번 순
+        assertThat(searchIds(hrToken, """
+                {"filters": {"skillIds": ["%s", "%s"]}}
+                """.formatted(s1, ms2)))
+                .containsExactly(emp1);
+
         assertThat(searchIds(hrToken, """
                 {"filters": {"skillIds": ["%s", "%s"]}}
                 """.formatted(s1, s2)))
-                .containsExactly(emp1, emp2, empOther);
+                .containsExactly(emp2, empOther);
 
         // 2) skillIds AND 둘 다 가진 사람 없음 → 200, items: []
         assertThat(searchIds(hrToken, """
@@ -171,7 +176,12 @@ class EmployeeSearchAndHoldersApiTests {
                 """.formatted(s1, s9)))
                 .isEmpty();
 
-        // 3) sameProject: true → emp1 제외(s2가 보유기술에만 있음), emp2·empOther만 포함
+        // 3) sameProject: true → 보유기술(ms2) 제외, 프로젝트 기술(s1+s2)만 포함
+        assertThat(searchIds(hrToken, """
+                {"filters": {"skillIds": ["%s", "%s"], "sameProject": true}}
+                """.formatted(s1, ms2)))
+                .isEmpty();
+
         assertThat(searchIds(hrToken, """
                 {"filters": {"skillIds": ["%s", "%s"], "sameProject": true}}
                 """.formatted(s1, s2)))
@@ -188,10 +198,10 @@ class EmployeeSearchAndHoldersApiTests {
                 """.formatted(s9, p1)))
                 .isEmpty();
 
-        // 5) personSkills (그룹 내 OR, 그룹 간 AND) + roleIds (OR)
+        // 5) personSkills (그룹 내 OR, 그룹 간 AND — S/MS 혼용 가능) + roleIds (OR)
         assertThat(searchIds(hrToken, """
-                {"filters": {"personSkills": [["%s", "%s"], ["%s"]], "roleIds": ["%s", "%s"]}}
-                """.formatted(s1, s9, s2, rAA, rDA)))
+                {"filters": {"personSkills": [["%s", "%s"], ["%s", "%s"]], "roleIds": ["%s", "%s"]}}
+                """.formatted(s1, s9, s2, ms2, rAA, rDA)))
                 .containsExactly(emp1, emp2, empOther);
 
         // 6) memberSkillIds (OR)
@@ -255,7 +265,7 @@ class EmployeeSearchAndHoldersApiTests {
         // 11) 종료일 없는 프로젝트 참여자(emp2)는 ongoing에 포함되고, availability 2027-01에서 제외
         assertThat(searchIds(hrToken, """
                 {"askedAt": "2026-12-07", "filters": {"projectStatus": "ongoing", "skillIds": ["%s"]}}
-                """.formatted(s1)))
+                """.formatted(ms1)))
                 .containsExactly(emp2);
 
         assertThat(searchIds(hrToken, """
@@ -265,8 +275,8 @@ class EmployeeSearchAndHoldersApiTests {
 
         // 12) similarToProjectId: P1(c1/d1)과 고객사 c1을 공유하는 P3 보유 emp2도 포함, 관계 없는 프로젝트는 400
         assertThat(searchIds(hrToken, """
-                {"filters": {"skillIds": ["%s"]}, "target": {"similarToProjectId": "%s"}}
-                """.formatted(s1, p1)))
+                {"filters": {"personSkills": [["%s", "%s"]]}, "target": {"similarToProjectId": "%s"}}
+                """.formatted(s1, ms1, p1)))
                 .containsExactly(emp1, emp2, empOther);
 
         mockMvc.perform(post("/api/v1/employees/search")
@@ -281,8 +291,8 @@ class EmployeeSearchAndHoldersApiTests {
 
         // 13) 권한 범위: TEAM_LEAD는 팀A만(empOther 제외), EMPLOYEE는 본인만
         assertThat(searchIds(bearer(teamLead), """
-                {"filters": {"skillIds": ["%s", "%s"]}}
-                """.formatted(s1, s2)))
+                {"filters": {"skillIds": ["%s"]}}
+                """.formatted(s1)))
                 .containsExactly(emp1, emp2);
 
         assertThat(searchIds(bearer(employee), """
@@ -424,7 +434,7 @@ class EmployeeSearchAndHoldersApiTests {
         seedProfileCareer(emp3, 17.3, 9.0);
 
         String tc = seedTechCategory("HTC-" + tag);
-        String ms = seedMemberSkill("HMS-" + tag, tc, null);
+        String ms = seedMemberSkill("HMS-" + tag, tc);
         seedEmployeeSkill(emp1, ms, "HIGH");
         seedEmployeeSkill(emp2, ms, null); // proficiency null → level 생략
         seedEmployeeSkill(emp3, ms, "LOW");
@@ -585,11 +595,11 @@ class EmployeeSearchAndHoldersApiTests {
         return id;
     }
 
-    private String seedMemberSkill(String name, String techCategoryId, String skillId) {
+    private String seedMemberSkill(String name, String techCategoryId) {
         String id = "MS" + nextNum();
         jdbcTemplate.update(
-                "INSERT INTO member_skill_catalog (id, skill_name, tech_category_id, skill_id) VALUES (?, ?, ?, ?)",
-                id, name, techCategoryId, skillId
+                "INSERT INTO member_skill_catalog (id, skill_name, tech_category_id) VALUES (?, ?, ?)",
+                id, name, techCategoryId
         );
         return id;
     }

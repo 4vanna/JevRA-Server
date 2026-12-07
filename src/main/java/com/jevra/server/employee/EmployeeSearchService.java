@@ -197,13 +197,13 @@ public class EmployeeSearchService {
                 idMatched = narrowed.stream()
                         .anyMatch(p -> matchesIdConditions(extractValues(Set.of(), List.of(p)), req));
             } else {
-                Set<String> heldStandardSkills = new LinkedHashSet<>();
+                Set<String> heldSkills = new LinkedHashSet<>();
                 for (EmployeeDetailResponse.CurrentSkillItem skill : currentSkills) {
-                    if (skill.standardSkillId() != null && !skill.standardSkillId().isBlank()) {
-                        heldStandardSkills.add(skill.standardSkillId());
+                    if (skill.memberSkillId() != null && !skill.memberSkillId().isBlank()) {
+                        heldSkills.add(skill.memberSkillId());
                     }
                 }
-                idMatched = matchesIdConditions(extractValues(heldStandardSkills, narrowed), req);
+                idMatched = matchesIdConditions(extractValues(heldSkills, narrowed), req);
             }
 
             if (idMatched) {

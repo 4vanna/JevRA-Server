@@ -40,6 +40,7 @@ public class ProfileGraphSyncService {
 
     private final JdbcClient jdbcClient;
     private final TransactionTemplate transactionTemplate;
+    private final ConfirmedCareerProjector careerProjector;
     private final ConfirmedCareerHook confirmedCareerHook;
     private final ExecutorService executor;
     /** 이 서버가 뜬 시각. 이보다 먼저 멈춘 그래프 반영만 기동 시 다시 실행한다. */
@@ -48,10 +49,12 @@ public class ProfileGraphSyncService {
     public ProfileGraphSyncService(
             JdbcClient jdbcClient,
             TransactionTemplate transactionTemplate,
+            ConfirmedCareerProjector careerProjector,
             ConfirmedCareerHook confirmedCareerHook
     ) {
         this.jdbcClient = jdbcClient;
         this.transactionTemplate = transactionTemplate;
+        this.careerProjector = careerProjector;
         this.confirmedCareerHook = confirmedCareerHook;
         this.executor = createBoundedExecutor();
     }
@@ -94,6 +97,68 @@ public class ProfileGraphSyncService {
                 })
                 .optional()
                 .orElseThrow(() -> ProfileFileException.notFound(fileId));
+    }
+
+    /**
+     * AI 재파싱 없이 확정 완료(COMPLETED)된 활성 경력 파일의 RDB 경력 테이블을 재투영하고
+     * 커밋 후 Neo4j 그래프 동기화를 즉시 수행한다.
+     */
+    public GraphSyncStatusResponse reprojectConfirmedFile(String fileId) {
+        ConfirmedCareerHook.ConfirmedCareerEvent event = transactionTemplate.execute(tx -> {
+            String employeeId = jdbcClient.sql("SELECT employee_id FROM profile_file WHERE id = ?")
+                    .param(fileId)
+                    .query(String.class)
+                    .optional()
+                    .orElseThrow(() -> ProfileFileException.notFound(fileId));
+
+            jdbcClient.sql("SELECT id FROM employee WHERE id = ? FOR UPDATE")
+                    .param(employeeId)
+                    .query(String.class)
+                    .optional();
+
+            LockedProfileFile file = jdbcClient.sql("""
+                    SELECT id, employee_id, status, is_active
+                    FROM profile_file
+                    WHERE id = ?
+                    FOR UPDATE
+                    """)
+                    .param(fileId)
+                    .query((rs, rowNum) -> new LockedProfileFile(
+                            rs.getString("id"),
+                            rs.getString("employee_id"),
+                            ProfileFileStatus.valueOf(rs.getString("status")),
+                            rs.getBoolean("is_active")
+                    ))
+                    .optional()
+                    .orElseThrow(() -> ProfileFileException.notFound(fileId));
+
+            if (file.status() != ProfileFileStatus.COMPLETED) {
+                throw ProfileFileException.graphSyncConflict(
+                        fileId,
+                        null,
+                        "확정 완료(COMPLETED) 상태의 경력 파일만 재투영할 수 있습니다. 현재 상태: " + file.status()
+                );
+            }
+            if (!file.isActive()) {
+                throw ProfileFileException.graphSyncConflict(
+                        fileId,
+                        null,
+                        "현재 활성 상태가 아닌 경력 파일은 재투영할 수 없습니다."
+                );
+            }
+
+            return careerProjector.projectAndCompleteIfReady(fileId).orElse(null);
+        });
+
+        if (event != null) {
+            try {
+                confirmedCareerHook.onCareerConfirmed(event);
+            } catch (RuntimeException e) {
+                log.warn("재투영 후 Neo4j 그래프 동기화 실패 — PostgreSQL 재투영은 유지됨 (fileId={}, employeeId={}, reason={})",
+                        event.fileId(), event.employeeId(), e.getMessage());
+            }
+        }
+        return getGraphSyncStatus(fileId);
     }
 
     /**
