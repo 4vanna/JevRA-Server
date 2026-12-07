@@ -310,12 +310,11 @@ public class StandardEntityRepository {
 
             case MEMBER_SKILL -> {
                 String techCategoryId = resolveTechCategoryId(attrs);
-                String skillId = optionalString(attrs, "skillId");
                 jdbcClient.sql("""
-                        INSERT INTO member_skill_catalog (id, skill_name, tech_category_id, skill_id)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO member_skill_catalog (id, skill_name, tech_category_id)
+                        VALUES (?, ?, ?)
                         """)
-                        .params(id, name, techCategoryId, skillId)
+                        .params(id, name, techCategoryId)
                         .update();
             }
         }
@@ -372,7 +371,7 @@ public class StandardEntityRepository {
             case JOB -> "t.id, t.name, t.job_definition";
             case JOB_GRADE -> "t.id, t.name, t.sort_order";
             case SKILLSET -> "t.id, t.name, t.job_id, t.skillset_scope";
-            case MEMBER_SKILL -> "t.id, t.skill_name AS name, t.tech_category_id, tc.category, t.skill_id";
+            case MEMBER_SKILL -> "t.id, t.skill_name AS name, t.tech_category_id, tc.category";
         };
     }
 
@@ -475,7 +474,6 @@ public class StandardEntityRepository {
             case MEMBER_SKILL -> {
                 attrs.put("techCategoryId", rs.getString("tech_category_id"));
                 attrs.put("category", rs.getString("category"));
-                attrs.put("skillId", rs.getString("skill_id"));
             }
         }
         return new StandardEntityItem(type, id, name, Collections.unmodifiableMap(attrs),

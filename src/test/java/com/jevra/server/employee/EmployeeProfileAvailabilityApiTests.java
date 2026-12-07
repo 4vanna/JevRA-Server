@@ -83,8 +83,8 @@ class EmployeeProfileAvailabilityApiTests {
         String tcId = seedTechCategory("언어-" + tag);
         String javaSkill = seedSkill("Java-" + tag);
         String kotlinSkill = seedSkill("Kotlin-" + tag);
-        String msJava = seedMemberSkill("Java-" + tag, tcId, javaSkill);
-        String msKotlin = seedMemberSkill("Kotlin-" + tag, tcId, kotlinSkill);
+        String msJava = seedMemberSkill("Java-" + tag, tcId);
+        String msKotlin = seedMemberSkill("Kotlin-" + tag, tcId);
         seedEmployeeSkill(memberEmp, msKotlin, "MEDIUM", true);
         seedEmployeeSkill(memberEmp, msJava, "HIGH", true);
 
@@ -186,7 +186,7 @@ class EmployeeProfileAvailabilityApiTests {
         // 보유기술
         String tcId = seedTechCategory("백엔드-" + tag);
         String javaSkill = seedSkill("Java-" + tag);
-        String msJava = seedMemberSkill("Java-" + tag, tcId, javaSkill);
+        String msJava = seedMemberSkill("Java-" + tag, tcId);
         seedEmployeeSkill(empId, msJava, "HIGH", true);
 
         // 프로젝트 수행이력 (활성 1건 + 비활성 1건 — 비활성은 제외되어야 함)
@@ -290,7 +290,7 @@ class EmployeeProfileAvailabilityApiTests {
 
         String tcId = seedTechCategory("가용기술-" + tag);
         String javaSkill = seedSkill("JavaAv-" + tag);
-        String msJava = seedMemberSkill("JavaAv-" + tag, tcId, javaSkill);
+        String msJava = seedMemberSkill("JavaAv-" + tag, tcId);
         String projectId = seedProject("가용프로젝트-" + tag);
 
         // 1) empAvailable: 2026-04-30 종료 + 보유기술(employee_skill)로 Java 보유 → AVAILABLE
@@ -357,18 +357,26 @@ class EmployeeProfileAvailabilityApiTests {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalElements").value(2));
 
-        // 기술 합집합 필터 (보유기술 empAvailable ∪ 수행기술 empUnavailable = 2명)
-        MvcResult skillRes = mockMvc.perform(get("/api/v1/availability/employees")
+        // 기술 필터 (보유기술 MS### → empAvailable, 수행기술 S### → empUnavailable)
+        mockMvc.perform(get("/api/v1/availability/employees")
+                        .param("startDate", "2026-05-15")
+                        .param("endDate", "2026-06-30")
+                        .param("teamId", teamId)
+                        .param("skillIds", msJava)
+                        .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].employeeId").value(empAvailable));
+
+        mockMvc.perform(get("/api/v1/availability/employees")
                         .param("startDate", "2026-05-15")
                         .param("endDate", "2026-06-30")
                         .param("teamId", teamId)
                         .param("skillIds", javaSkill)
                         .header(HttpHeaders.AUTHORIZATION, bearer(pm)))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(2))
-                .andReturn();
-        List<String> matchedIds = JsonPath.read(skillRes.getResponse().getContentAsString(), "$.items[*].employeeId");
-        assertThat(matchedIds).containsExactlyInAnyOrder(empAvailable, empUnavailable);
+                .andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.items[0].employeeId").value(empUnavailable));
     }
 
     @Test
@@ -615,11 +623,11 @@ class EmployeeProfileAvailabilityApiTests {
         return id;
     }
 
-    private String seedMemberSkill(String name, String techCategoryId, String skillId) {
+    private String seedMemberSkill(String name, String techCategoryId) {
         String id = "MS9" + String.format("%04d", Math.abs(UUID.randomUUID().hashCode()) % 10000);
         jdbcTemplate.update(
-                "INSERT INTO member_skill_catalog (id, skill_name, tech_category_id, skill_id) VALUES (?, ?, ?, ?)",
-                id, name, techCategoryId, skillId
+                "INSERT INTO member_skill_catalog (id, skill_name, tech_category_id) VALUES (?, ?, ?)",
+                id, name, techCategoryId
         );
         return id;
     }

@@ -524,7 +524,6 @@ public class EmployeeQueryService {
                        es.member_skill_id,
                        msc.skill_name,
                        tc.category AS tech_category,
-                       msc.skill_id AS standard_skill_id,
                        es.proficiency,
                        es.decision_id
                 FROM employee_skill es
@@ -549,7 +548,6 @@ public class EmployeeQueryService {
                                     rs.getString("member_skill_id"),
                                     rs.getString("skill_name"),
                                     rs.getString("tech_category"),
-                                    rs.getString("standard_skill_id"),
                                     CareerGraph.proficiency(rs.getString("proficiency")),
                                     rs.getString("decision_id")
                             ));
@@ -935,7 +933,7 @@ public class EmployeeQueryService {
                              JOIN member_skill_catalog msc ON msc.id = es.member_skill_id
                              WHERE es.employee_id = e.id
                                AND es.is_active = TRUE
-                               AND (msc.skill_id = ? OR msc.id = ?)
+                               AND msc.id = ?
                          )
                          OR EXISTS (
                              SELECT 1
@@ -949,7 +947,6 @@ public class EmployeeQueryService {
                          )
                      )
                     """);
-            params.add(skillId);
             params.add(skillId);
             params.add(skillId);
         }
