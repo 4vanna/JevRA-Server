@@ -30,7 +30,7 @@ public class AuthController {
     /** 허용 도메인(sk.com) 이메일과 비밀번호로 바로 가입. 토큰은 로그인할 때 발급한다. */
     @Operation(
             summary = "회원가입",
-            description = "[공개] 허용 도메인(sk.com) 이메일과 비밀번호로 신규 계정을 생성합니다. 토큰은 로그인 시 발급됩니다."
+            description = "[공개] 허용 도메인(sk.com) 이메일과 비밀번호로 신규 계정을 생성합니다. employeeId를 생략하면 미사용 사번(V201~)을 자동 발급하고 employee 기본 행을 함께 연결합니다. 토큰은 로그인 시 발급됩니다."
     )
     @SecurityRequirements
     @PostMapping("/signup")
