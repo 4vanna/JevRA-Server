@@ -30,11 +30,20 @@ public class ChatService {
 
     /** @param viewer 로그인 사용자. 조회 범위(단기 지원의 팀원 등)를 정한다. */
     public ChatResponse chat(ChatRequest request, Viewer viewer) {
+        return chat(request, viewer, null);
+    }
+
+    /**
+     * @param viewer      로그인 사용자. 조회 범위와 AI에 전달할 role을 정한다.
+     * @param accessToken 요청자의 raw JWT Access 토큰. AI가 BE API를 사용자 권한으로 호출할 때 사용한다.
+     */
+    public ChatResponse chat(ChatRequest request, Viewer viewer, String accessToken) {
         LocalDate askedAt = LocalDate.now(SEOUL);
+        String role = viewer != null && viewer.role() != null ? viewer.role().name() : null;
         Map<String, Object> response;
         try {
             response = ai.chat(new AiChatRequest(request.conversationId(), askedAt, request.question(),
-                    history(request), request.pending(), request.option()));
+                    history(request), request.pending(), request.option(), role), accessToken);
         } catch (AiUnavailableException e) {
             log.warn("AI chat failed: conversationId={}", request.conversationId(), e);
             throw ChatException.aiUnavailable(e);

@@ -3,6 +3,8 @@ package com.jevra.server.chat;
 import com.jevra.server.chat.dto.ChatRequest;
 import com.jevra.server.chat.dto.ChatResponse;
 import com.jevra.server.service.Viewer;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -16,6 +18,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+@Tag(name = "05. AI 챗봇", description = "자연어 기반 인재·프로젝트 탐색 및 멀티턴 챗봇 질의")
 @RestController
 @RequestMapping("/api/v1/chat")
 public class ChatController {
@@ -25,9 +28,14 @@ public class ChatController {
         this.service = service;
     }
 
+    @Operation(
+            summary = "AI 챗봇 질의 (API-042)",
+            description = "[인증 전체] 자연어 질문과 이전 대화 이력(history)·후속 선택(pending/selectedOption)을 전달해 역할별 권한 범위 내 인재·프로젝트 답변과 근거·그래프 하이라이트를 받습니다."
+    )
     @PostMapping
     public ChatResponse chat(@Valid @RequestBody ChatRequest request, @AuthenticationPrincipal Jwt jwt) {
-        return service.chat(request, Viewer.from(jwt));
+        String accessToken = jwt == null ? null : jwt.getTokenValue();
+        return service.chat(request, Viewer.from(jwt), accessToken);
     }
 
     @ExceptionHandler

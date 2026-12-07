@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph;
@@ -31,10 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpHeaders;
@@ -44,27 +42,16 @@ import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
-import org.testcontainers.neo4j.Neo4jContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /** AI가 해석한 조건으로 실제 Neo4j를 조회하고 랭킹까지 이어지는지 확인한다. */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, ChatSearchTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class ChatSearchTests {
     private static final FakeAiServer AI = new FakeAiServer();
     private static final String SEARCH = """
             {"type": "query", "intent": "employee_search", "filters": {"skillIds": ["S001"]}, "target": {},
              "resolved": [{"text": "자바", "field": "skillIds", "standardIds": ["S001"], "status": "linked"}], "limit": 20}""";
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Neo4jConfig {
-        @Bean
-        @ServiceConnection
-        Neo4jContainer neo4jContainer() {
-            return new Neo4jContainer(DockerImageName.parse("neo4j:5.26.32"));
-        }
-    }
 
     @Autowired
     MockMvc mockMvc;

@@ -3,6 +3,7 @@ package com.jevra.server.graph.load;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.graph.CareerGraph;
 import com.jevra.server.graph.CareerGraph.FactSource;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
@@ -18,8 +19,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.GraphDatabase;
 import org.springframework.data.neo4j.core.Neo4jClient;
-import org.testcontainers.neo4j.Neo4jContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /** 작은 입력 파일로 읽기 → 변환 → 적재 → 비교를 확인한다. */
 class GraphLoadTests {
@@ -185,38 +184,37 @@ class GraphLoadTests {
     @Test
     void loadsAndDetectsDifferences() throws IOException {
         var normalized = NormalizedDecisions.readAll(ai.resolve("out/normalized"));
-        try (var container = new Neo4jContainer(DockerImageName.parse("neo4j:5.26.32"))) {
-            container.start();
-            try (var driver = GraphDatabase.driver(container.getBoltUrl(),
-                    AuthTokens.basic("neo4j", container.getAdminPassword()))) {
-                var loader = new GraphLoader(ai);
-                assertThat(loader.run(driver, normalized.decisions(), normalized.fileIds(), LOAD_DATE)).isTrue();
-                assertThat(loader.run(driver, normalized.decisions(), normalized.fileIds(), LOAD_DATE)).isTrue();
+        var container = Neo4jTestcontainersConfiguration.container();
+        try (var driver = GraphDatabase.driver(container.getBoltUrl(),
+                AuthTokens.basic("neo4j", container.getAdminPassword()))) {
+            driver.executableQuery("MATCH (n) DETACH DELETE n").execute();
+            var loader = new GraphLoader(ai);
+            assertThat(loader.run(driver, normalized.decisions(), normalized.fileIds(), LOAD_DATE)).isTrue();
+            assertThat(loader.run(driver, normalized.decisions(), normalized.fileIds(), LOAD_DATE)).isTrue();
 
-                var neo4j = Neo4jClient.create(driver);
-                neo4j.query("MATCH (:Employee {employeeId: 'V001'})-[r:HAS_SKILL]->(:Skill {skillId: 'S187'}) DELETE r").run();
-                neo4j.query("MATCH (e:Employee {employeeId: 'V002'}), (s:Skill {skillId: 'S187'}) "
-                        + "CREATE (e)-[:HAS_SKILL {origin: 'PROJECT'}]->(s)").run();
-                neo4j.query("MATCH (p:Project {projectId: 'P1'})-[:FOR_CLIENT]->(c) CREATE (p)-[:FOR_CLIENT]->(c)").run();
-                neo4j.query("MATCH (e:Employee {employeeId: 'V002'}) SET e.jobIds = ['J05', 'J07']").run();
+            var neo4j = Neo4jClient.create(driver);
+            neo4j.query("MATCH (:Employee {employeeId: 'V001'})-[r:HAS_SKILL]->(:Skill {skillId: 'S187'}) DELETE r").run();
+            neo4j.query("MATCH (e:Employee {employeeId: 'V002'}), (s:Skill {skillId: 'S187'}) "
+                    + "CREATE (e)-[:HAS_SKILL {origin: 'PROJECT'}]->(s)").run();
+            neo4j.query("MATCH (p:Project {projectId: 'P1'})-[:FOR_CLIENT]->(c) CREATE (p)-[:FOR_CLIENT]->(c)").run();
+            neo4j.query("MATCH (e:Employee {employeeId: 'V002'}) SET e.jobIds = ['J05', 'J07']").run();
 
-                var differences = GraphLoadVerifier.compare(neo4j, GraphLoadVerifier.expected(
-                        PreprocessedProfile.readAll(ai.resolve("out/preprocessed")), normalized.decisions(),
-                        StandardCatalog.read(ai.resolve("config/standard.yml")), LOAD_DATE))
-                        .stream().filter(c -> !c.matches()).toList();
+            var differences = GraphLoadVerifier.compare(neo4j, GraphLoadVerifier.expected(
+                    PreprocessedProfile.readAll(ai.resolve("out/preprocessed")), normalized.decisions(),
+                    StandardCatalog.read(ai.resolve("config/standard.yml")), LOAD_DATE))
+                    .stream().filter(c -> !c.matches()).toList();
 
-                assertThat(differences).extracting(GraphLoadVerifier.Comparison::kind)
-                        .containsExactly("HAS_SKILL", "FOR_CLIENT", "jobIds");
-                // 개수는 같지만 다른 사람에게 연결된 경우
-                assertThat(differences.get(0).expected()).isEqualTo(differences.get(0).actual());
-                assertThat(differences.get(0).missing()).containsExactly("V001|S187|PROJECT");
-                assertThat(differences.get(0).extra()).containsExactly("V002|S187|PROJECT");
-                // 같은 관계가 두 번 들어간 경우
-                assertThat(differences.get(1).actual()).isEqualTo(2);
-                // 직원 속성의 직무가 바뀐 경우
-                assertThat(differences.get(2).missing()).containsExactly("V002|J02");
-                assertThat(differences.get(2).extra()).containsExactly("V002|J07");
-            }
+            assertThat(differences).extracting(GraphLoadVerifier.Comparison::kind)
+                    .containsExactly("HAS_SKILL", "FOR_CLIENT", "jobIds");
+            // 개수는 같지만 다른 사람에게 연결된 경우
+            assertThat(differences.get(0).expected()).isEqualTo(differences.get(0).actual());
+            assertThat(differences.get(0).missing()).containsExactly("V001|S187|PROJECT");
+            assertThat(differences.get(0).extra()).containsExactly("V002|S187|PROJECT");
+            // 같은 관계가 두 번 들어간 경우
+            assertThat(differences.get(1).actual()).isEqualTo(2);
+            // 직원 속성의 직무가 바뀐 경우
+            assertThat(differences.get(2).missing()).containsExactly("V002|J02");
+            assertThat(differences.get(2).extra()).containsExactly("V002|J07");
         }
     }
 

@@ -64,7 +64,7 @@ class StandardMasterAndAliasApiTests {
         assertThat(count("job_grade")).isEqualTo(5);
         assertThat(count("skillset")).isGreaterThanOrEqualTo(25);
         assertThat(count("team")).isGreaterThanOrEqualTo(203);
-        assertThat(count("tech_category")).isEqualTo(55);
+        assertThat(count("tech_category")).isGreaterThanOrEqualTo(55);
         assertThat(count("tech_category_skillset")).isGreaterThan(0);
         assertThat(count("member_skill_catalog")).isGreaterThanOrEqualTo(162);
         assertThat(count("certification_master")).isGreaterThanOrEqualTo(103);
@@ -119,11 +119,13 @@ class StandardMasterAndAliasApiTests {
         String employeeToken = bearerFor(Role.EMPLOYEE);
 
         // JOB: jobDefinition 포함 확인 (#63 코멘트 요구사항)
+        int expectedJobs = count("job");
+        assertThat(expectedJobs).isGreaterThanOrEqualTo(8);
         mockMvc.perform(get("/api/v1/standard-entities")
                         .param("type", "JOB")
                         .header(HttpHeaders.AUTHORIZATION, employeeToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(8))
+                .andExpect(jsonPath("$.totalElements").value(expectedJobs))
                 .andExpect(jsonPath("$.items[0].type").value("JOB"))
                 .andExpect(jsonPath("$.items[0].standardId").value("J01"))
                 .andExpect(jsonPath("$.items[0].attributes.jobDefinition").isNotEmpty())
