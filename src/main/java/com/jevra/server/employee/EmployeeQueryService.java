@@ -21,6 +21,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ThreadLocalRandom;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.stereotype.Service;
@@ -222,65 +223,85 @@ public class EmployeeQueryService {
         }
 
         if (memberSkillId != null) {
-            StringBuilder sql = new StringBuilder("""
+            List<EmployeeHoldersResponse.Item> items = new ArrayList<>();
+            boolean[] hasAnonymous = {false};
+            jdbcClient.sql("""
                     SELECT es.employee_id,
+                           e.display_name,
                            pc.total_years,
                            es.proficiency
                     FROM employee_skill es
+                    JOIN employee e ON e.id = es.employee_id
                     LEFT JOIN profile_career pc ON pc.employee_id = es.employee_id
                     WHERE es.is_active = TRUE
                       AND es.member_skill_id = ?
-                    """);
-            List<Object> params = new ArrayList<>();
-            params.add(memberSkillId);
-            appendScopeClause(sql, params, scope, "es.employee_id");
-            sql.append(" ORDER BY es.employee_id ASC");
-
-            List<EmployeeHoldersResponse.Item> items = jdbcClient.sql(sql.toString())
-                    .params(params)
-                    .query((rs, rowNum) -> new EmployeeHoldersResponse.Item(
-                            rs.getString("employee_id"),
-                            rs.getBigDecimal("total_years"),
-                            CareerGraph.proficiency(rs.getString("proficiency")),
-                            null
-                    ))
+                    ORDER BY es.employee_id ASC
+                    """)
+                    .param(memberSkillId)
+                    .query((rs, rowNum) -> {
+                        String empId = rs.getString("employee_id");
+                        String name = rs.getString("display_name");
+                        BigDecimal totalYears = rs.getBigDecimal("total_years");
+                        Integer level = CareerGraph.proficiency(rs.getString("proficiency"));
+                        if (scope.allows(empId)) {
+                            items.add(new EmployeeHoldersResponse.Item(empId, name, totalYears, level, null, null, null));
+                        } else if (totalYears != null && level != null) {
+                            items.add(EmployeeHoldersResponse.Item.anonymous((int) Math.round(totalYears.doubleValue()), level));
+                            hasAnonymous[0] = true;
+                        }
+                        return null;
+                    })
                     .list();
-            return EmployeeHoldersResponse.forMemberSkill(memberSkillId, items);
+            if (hasAnonymous[0]) {
+                Collections.shuffle(items, ThreadLocalRandom.current());
+            }
+            return EmployeeHoldersResponse.forMemberSkill(memberSkillId, List.copyOf(items));
         }
 
-        StringBuilder sql = new StringBuilder("""
+        List<EmployeeHoldersResponse.Item> items = new ArrayList<>();
+        boolean[] hasAnonymous = {false};
+        jdbcClient.sql("""
                 SELECT DISTINCT ON (ejs.employee_id)
                        ejs.employee_id,
+                       e.display_name,
                        pc.total_years,
                        ejs.level,
-                       ejs.career_months
+                       ejs.career_months,
+                       ejs.job_grade_id
                 FROM employee_job_skillset ejs
+                JOIN employee e ON e.id = ejs.employee_id
                 JOIN job_grade jg ON jg.id = ejs.job_grade_id
                 LEFT JOIN profile_career pc ON pc.employee_id = ejs.employee_id
                 WHERE ejs.is_active = TRUE
                   AND ejs.skillset_id = ?
-                """);
-        List<Object> params = new ArrayList<>();
-        params.add(skillsetId);
-        appendScopeClause(sql, params, scope, "ejs.employee_id");
-        sql.append("""
-                 ORDER BY ejs.employee_id ASC,
-                          ejs.level DESC,
-                          jg.sort_order DESC,
-                          ejs.career_months DESC NULLS LAST,
-                          ejs.id ASC
-                """);
-
-        List<EmployeeHoldersResponse.Item> items = jdbcClient.sql(sql.toString())
-                .params(params)
-                .query((rs, rowNum) -> new EmployeeHoldersResponse.Item(
-                        rs.getString("employee_id"),
-                        rs.getBigDecimal("total_years"),
-                        rs.getObject("level") == null ? null : rs.getInt("level"),
-                        rs.getObject("career_months") == null ? null : rs.getInt("career_months")
-                ))
+                ORDER BY ejs.employee_id ASC,
+                         ejs.level DESC,
+                         jg.sort_order DESC,
+                         ejs.career_months DESC NULLS LAST,
+                         ejs.id ASC
+                """)
+                .param(skillsetId)
+                .query((rs, rowNum) -> {
+                    String empId = rs.getString("employee_id");
+                    String name = rs.getString("display_name");
+                    BigDecimal totalYears = rs.getBigDecimal("total_years");
+                    Integer level = rs.getObject("level") == null ? null : rs.getInt("level");
+                    Integer careerMonths = rs.getObject("career_months") == null ? null : rs.getInt("career_months");
+                    String jobGradeId = rs.getString("job_grade_id");
+                    if (scope.allows(empId)) {
+                        items.add(new EmployeeHoldersResponse.Item(
+                                empId, name, totalYears, level, careerMonths, jobGradeId, null));
+                    } else if (careerMonths != null && careerMonths >= 0 && level != null) {
+                        items.add(EmployeeHoldersResponse.Item.anonymous((int) Math.round(careerMonths / 12.0), level));
+                        hasAnonymous[0] = true;
+                    }
+                    return null;
+                })
                 .list();
-        return EmployeeHoldersResponse.forSkillset(skillsetId, items);
+        if (hasAnonymous[0]) {
+            Collections.shuffle(items, ThreadLocalRandom.current());
+        }
+        return EmployeeHoldersResponse.forSkillset(skillsetId, List.copyOf(items));
     }
 
     /** API-036: PM 투입 가능 여부 조회 (participation 기간 비교 + 기술 합집합 필터). */

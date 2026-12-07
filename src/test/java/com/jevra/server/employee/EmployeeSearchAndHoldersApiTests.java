@@ -18,7 +18,9 @@ import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
 import java.sql.Date;
 import java.time.LocalDate;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -463,7 +465,7 @@ class EmployeeSearchAndHoldersApiTests {
     }
 
     @Test
-    void holders_API는_보유기술과_스킬셋_조회_null생략_권한범위_XOR검증을_수행한다() throws Exception {
+    void holders_API는_보유기술과_스킬셋_조회_null생략_권한범위_익명화_XOR검증을_수행한다() throws Exception {
         String tag = uniqueTag();
         User hr = createUser(Role.HR, "HR-" + tag, null);
         String teamA = seedTeam("보유팀A-" + tag);
@@ -472,23 +474,33 @@ class EmployeeSearchAndHoldersApiTests {
         String emp1 = "E_H_" + tag + "_1";
         String emp2 = "E_H_" + tag + "_2";
         String emp3 = "E_H_" + tag + "_3";
+        String emp4 = "E_H_" + tag + "_4";
+        String emp5 = "E_H_" + tag + "_5";
         seedEmployee(emp1, "보유1-" + tag, teamA);
         seedEmployee(emp2, "보유2-" + tag, teamA);
         seedEmployee(emp3, "보유3-" + tag, teamB);
+        seedEmployee(emp4, "보유4-" + tag, teamB);
+        seedEmployee(emp5, "보유5-" + tag, teamB);
         jdbcTemplate.update("UPDATE team SET leader_employee_id = ? WHERE id = ?", emp1, teamA);
         seedOrgMembership(emp1, teamA);
         seedOrgMembership(emp2, teamA);
         seedOrgMembership(emp3, teamB);
+        seedOrgMembership(emp4, teamB);
+        seedOrgMembership(emp5, teamB);
 
         seedProfileCareer(emp1, 12.0, 5.0);
         // emp2: profile_career 없음 (careerYears 생략되어야 함)
         seedProfileCareer(emp3, 17.3, 9.0);
+        // emp4: 타 팀, profile_career 없음 → 익명 비교군에서 제외
+        seedProfileCareer(emp5, 8.6, 4.0);
 
         String tc = seedTechCategory("HTC-" + tag);
         String ms = seedMemberSkill("HMS-" + tag, tc);
         seedEmployeeSkill(emp1, ms, "HIGH");
         seedEmployeeSkill(emp2, ms, null); // proficiency null → level 생략
         seedEmployeeSkill(emp3, ms, "LOW");
+        seedEmployeeSkill(emp4, ms, "HIGH"); // 타 팀 경력 없음 → 익명 제외
+        seedEmployeeSkill(emp5, ms, null);   // 타 팀 숙련도 없음 → 익명 제외
 
         String job = seedJob("HJob-" + tag);
         String g3 = ensureJobGrade("G3", "Senior", 3);
@@ -503,51 +515,114 @@ class EmployeeSearchAndHoldersApiTests {
         String r2 = seedSourceRow(f2, emp2, 1);
         seedEmployeeJobSkillset(emp2, g3, ss, 3, null, r2, f2); // careerMonths null → 생략
 
-        String hrToken = bearer(hr);
-        User teamLead = createUser(Role.TEAM_LEAD, "HTL-" + tag, emp1);
+        String f3 = seedProfileFile(emp3, hr.id());
+        String r3 = seedSourceRow(f3, emp3, 1);
+        seedEmployeeJobSkillset(emp3, g4, ss, 2, 29, r3, f3); // 29개월 → 익명 2년
 
-        // 1) memberSkillId 조회 (HR: 3명, emp2는 careerYears·level 키 자체가 없어야 함, HIGH=3 / LOW=1)
+        String f4 = seedProfileFile(emp4, hr.id());
+        String r4 = seedSourceRow(f4, emp4, 1);
+        seedEmployeeJobSkillset(emp4, g3, ss, 3, null, r4, f4); // 타 팀 careerMonths 없음 → 익명 제외
+
+        String f5 = seedProfileFile(emp5, hr.id());
+        String r5 = seedSourceRow(f5, emp5, 1);
+        seedEmployeeJobSkillset(emp5, g3, ss, 5, 30, r5, f5); // 30개월 → 익명 3년
+
+        String hrToken = bearer(hr);
+        String teamLeadToken = bearer(createUser(Role.TEAM_LEAD, "HTL-" + tag, emp1));
+
+        // 1) memberSkillId 조회 (HR: 5명, name 포함, emp2는 careerYears·level 키 생략, years 키 없음)
         mockMvc.perform(get("/api/v1/employees/holders")
                         .param("memberSkillId", ms)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.memberSkillId").value(ms))
                 .andExpect(jsonPath("$", not(hasKey("skillsetId"))))
-                .andExpect(jsonPath("$.items.length()").value(3))
+                .andExpect(jsonPath("$.items.length()").value(5))
                 .andExpect(jsonPath("$.items[0].employeeId").value(emp1))
+                .andExpect(jsonPath("$.items[0].name").value("보유1-" + tag))
                 .andExpect(jsonPath("$.items[0].careerYears").value(12.0))
                 .andExpect(jsonPath("$.items[0].level").value(3))
                 .andExpect(jsonPath("$.items[0]", not(hasKey("careerMonths"))))
+                .andExpect(jsonPath("$.items[0]", not(hasKey("jobGradeId"))))
+                .andExpect(jsonPath("$.items[0]", not(hasKey("years"))))
                 .andExpect(jsonPath("$.items[1].employeeId").value(emp2))
+                .andExpect(jsonPath("$.items[1].name").value("보유2-" + tag))
                 .andExpect(jsonPath("$.items[1]", not(hasKey("careerYears"))))
                 .andExpect(jsonPath("$.items[1]", not(hasKey("level"))))
                 .andExpect(jsonPath("$.items[2].employeeId").value(emp3))
+                .andExpect(jsonPath("$.items[2].name").value("보유3-" + tag))
                 .andExpect(jsonPath("$.items[2].level").value(1));
 
-        // 2) TEAM_LEAD 스코프: 팀B emp3 제외
-        mockMvc.perform(get("/api/v1/employees/holders")
+        // 2) TEAM_LEAD memberSkillId: 범위 안 2명(emp1·emp2) + 타 팀 익명 1명(emp3: {years: 17, level: 1}), emp4·emp5 제외
+        String tlMemberJson = mockMvc.perform(get("/api/v1/employees/holders")
                         .param("memberSkillId", ms)
-                        .header(HttpHeaders.AUTHORIZATION, bearer(teamLead)))
+                        .header(HttpHeaders.AUTHORIZATION, teamLeadToken))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(2));
+                .andReturn().getResponse().getContentAsString();
+        assertThat(tlMemberJson).doesNotContain(emp3, "보유3-", emp4, "보유4-", emp5, "보유5-");
+        List<Map<String, Object>> tlMemberItems = JsonPath.read(tlMemberJson, "$.items");
+        assertThat(tlMemberItems).hasSize(3);
+        assertThat(tlMemberItems.stream().filter(m -> m.containsKey("employeeId")).toList())
+                .extracting(m -> m.get("employeeId"))
+                .containsExactlyInAnyOrder(emp1, emp2);
+        List<Map<String, Object>> tlMemberAnon = tlMemberItems.stream()
+                .filter(m -> !m.containsKey("employeeId")).toList();
+        assertThat(tlMemberAnon).singleElement().satisfies(anon -> {
+            assertThat(anon.keySet()).containsExactlyInAnyOrder("years", "level");
+            assertThat(anon.get("years")).isEqualTo(17);
+            assertThat(anon.get("level")).isEqualTo(1);
+        });
 
-        // 3) skillsetId 조회: 중복 제거(emp1 level=4, careerMonths=72) & emp2 careerMonths 생략
+        // 3) skillsetId 조회 (HR: 5명, 중복 제거 emp1 level=4/careerMonths=72/jobGradeId=G4, emp2 careerMonths 생략)
         mockMvc.perform(get("/api/v1/employees/holders")
                         .param("skillsetId", ss)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.skillsetId").value(ss))
                 .andExpect(jsonPath("$", not(hasKey("memberSkillId"))))
-                .andExpect(jsonPath("$.items.length()").value(2))
+                .andExpect(jsonPath("$.items.length()").value(5))
                 .andExpect(jsonPath("$.items[0].employeeId").value(emp1))
+                .andExpect(jsonPath("$.items[0].name").value("보유1-" + tag))
                 .andExpect(jsonPath("$.items[0].careerYears").value(12.0))
                 .andExpect(jsonPath("$.items[0].level").value(4))
                 .andExpect(jsonPath("$.items[0].careerMonths").value(72))
+                .andExpect(jsonPath("$.items[0].jobGradeId").value(g4))
+                .andExpect(jsonPath("$.items[0]", not(hasKey("years"))))
                 .andExpect(jsonPath("$.items[1].employeeId").value(emp2))
+                .andExpect(jsonPath("$.items[1].name").value("보유2-" + tag))
                 .andExpect(jsonPath("$.items[1].level").value(3))
+                .andExpect(jsonPath("$.items[1].jobGradeId").value(g3))
                 .andExpect(jsonPath("$.items[1]", not(hasKey("careerMonths"))));
 
-        // 4) 보유자 0명 → 200 + items: []
+        // 4) TEAM_LEAD skillsetId: 범위 안 2명 + 타 팀 익명 2명({years: 2, level: 2}, {years: 3, level: 5}), emp4 제외 + 셔플
+        var orders = new HashSet<List<String>>();
+        for (int i = 0; i < 20; i++) {
+            String json = mockMvc.perform(get("/api/v1/employees/holders")
+                            .param("skillsetId", ss)
+                            .header(HttpHeaders.AUTHORIZATION, teamLeadToken))
+                    .andExpect(status().isOk())
+                    .andReturn().getResponse().getContentAsString();
+            assertThat(json).doesNotContain(emp3, "보유3-", emp4, "보유4-", emp5, "보유5-");
+            List<Map<String, Object>> items = JsonPath.read(json, "$.items");
+            assertThat(items).hasSize(4);
+            if (i == 0) {
+                assertThat(items.stream().filter(m -> m.containsKey("employeeId")).toList())
+                        .extracting(m -> m.get("jobGradeId"))
+                        .containsExactlyInAnyOrder(g4, g3);
+                List<Map<String, Object>> anon = items.stream()
+                        .filter(m -> !m.containsKey("employeeId")).toList();
+                assertThat(anon).containsExactlyInAnyOrder(
+                        Map.of("years", 2, "level", 2),
+                        Map.of("years", 3, "level", 5));
+            }
+            orders.add(items.stream()
+                    .map(m -> m.containsKey("employeeId") ? String.valueOf(m.get("employeeId"))
+                            : "anon:" + m.get("years") + ":" + m.get("level"))
+                    .toList());
+        }
+        assertThat(orders).as("익명 항목이 포함되면 순서로 사람을 짐작할 수 없게 셔플한다").hasSizeGreaterThan(1);
+
+        // 5) 보유자 0명 → 200 + items: []
         mockMvc.perform(get("/api/v1/employees/holders")
                         .param("memberSkillId", "MS_NONE_" + tag)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
@@ -555,7 +630,7 @@ class EmployeeSearchAndHoldersApiTests {
                 .andExpect(jsonPath("$.memberSkillId").value("MS_NONE_" + tag))
                 .andExpect(jsonPath("$.items.length()").value(0));
 
-        // 5) 둘 다 없음 / 둘 다 있음 / 공백 → 400
+        // 6) 둘 다 없음 / 둘 다 있음 / 공백 → 400
         mockMvc.perform(get("/api/v1/employees/holders")
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
                 .andExpect(status().isBadRequest())

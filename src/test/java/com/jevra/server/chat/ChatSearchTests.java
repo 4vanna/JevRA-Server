@@ -361,6 +361,46 @@ class ChatSearchTests {
                 .andExpect(jsonPath("$.compare.holders", hasSize(5)));
     }
 
+    @Test
+    void fillsGraphFromAnswerResultsWhenAiOmitsGraph() throws Exception {
+        load("V001", "김일");
+        load("V002", "이이");
+
+        // AI가 graph를 생략하고 정렬된 employeeId만 주면 BE가 graph(results)로 순서대로 채운다.
+        AI.body = """
+                {"type": "answer",
+                 "status": "OK",
+                 "message": "조건에 맞는 2명을 찾았어요.",
+                 "results": [{"employeeId": "V002", "name": "이이"}, {"employeeId": "V001", "name": "김일"}],
+                 "evidence": [{"employeeId": "V002", "nodes": ["PROJECT:P0001"]}]}""";
+
+        ask("자바 개발자").andExpect(status().isOk())
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("EMPLOYEE:V002", "EMPLOYEE:V001"))))
+                .andExpect(jsonPath("$.graph.nodes[0].label", is("이이")))
+                .andExpect(jsonPath("$.evidence[0].nodes[0]", is("PROJECT:P0001")));
+
+        // AI가 빈 graph({nodes:[], edges:[]})를 보내도 results로 채운다.
+        AI.body = """
+                {"type": "answer",
+                 "status": "OK",
+                 "results": [{"employeeId": "V001"}, {"employeeId": "V002"}],
+                 "graph": {"nodes": [], "edges": []}}""";
+
+        ask("자바 개발자").andExpect(status().isOk())
+                .andExpect(jsonPath("$.graph.nodes[*].id", is(List.of("EMPLOYEE:V001", "EMPLOYEE:V002"))));
+
+        // compare(성장 점검) 응답은 기존과 같이 빈 그래프를 유지한다.
+        AI.body = """
+                {"type": "answer",
+                 "status": "OK",
+                 "results": [{"employeeId": "V001"}],
+                 "compare": {"status": "OK"}}""";
+
+        ask("김일 성장 점검").andExpect(status().isOk())
+                .andExpect(jsonPath("$.graph.nodes", hasSize(0)))
+                .andExpect(jsonPath("$.graph.edges", hasSize(0)));
+    }
+
     private void load(String employeeId, String name) {
         var project = new Project("P0001", "차세대 구축", "구축", 2026, false, List.of("D01"),
                 List.of(new Client("C02", "SK텔레콤", "SK그룹")));

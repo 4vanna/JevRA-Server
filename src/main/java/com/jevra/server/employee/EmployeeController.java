@@ -66,6 +66,10 @@ public class EmployeeController {
     }
 
     /** AI 에이전트용 보유기술/스킬셋 보유자 목록 조회 (#143, JEV-206). */
+    @Operation(
+            summary = "보유기술·스킬셋 보유자 목록 조회",
+            description = "[인증 전체] memberSkillId 또는 skillsetId(택1) 보유자 목록을 반환합니다. 조회 범위 안 직원은 employeeId·name·level·경력(·jobGradeId)을, 범위 밖 직원은 익명({years, level}, 1년 단위 반올림·셔플)으로 포함합니다."
+    )
     @GetMapping("/employees/holders")
     public EmployeeHoldersResponse getEmployeeHolders(
             @AuthenticationPrincipal Jwt jwt,
