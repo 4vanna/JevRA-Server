@@ -73,8 +73,12 @@ spec:
                   name: ai-secret
                   key: BE_STANDARDS_TOKEN
                   optional: true
-            # 연동 테스트용 Swagger UI 활성화 (외부·타 팀 차단은 JevRA-Infra/base/swagger-ingress.yaml의 캠퍼스 IP 화이트리스트 + NGINX Basic Auth로 보호)
+            # 연동 테스트용 Swagger UI 활성화 (외부 차단은 JevRA-Infra/base/swagger-ingress.yaml 캠퍼스 IP 화이트리스트,
+            # 캠퍼스 내 타 팀 차단은 아래 SWAGGER_AUTH_ENABLED=true의 Spring Security HTTP Basic Auth로 처리)
             - name: SWAGGER_ENABLED
+              value: "true"
+            # 기존 활성 JevRA DB 계정(이메일·비밀번호)으로 Swagger 접근을 보호한다. 특정 팀원만 허용하려면 SWAGGER_ALLOWED_EMAILS 추가.
+            - name: SWAGGER_AUTH_ENABLED
               value: "true"
             # TLS 종료 Ingress(https://p3-4.skala-ai.com) 뒤에서 OpenAPI 서버 URL·리다이렉트가 http://로 내려가 Mixed Content가 발생하지 않도록 설정
             - name: SERVER_FORWARD_HEADERS_STRATEGY
