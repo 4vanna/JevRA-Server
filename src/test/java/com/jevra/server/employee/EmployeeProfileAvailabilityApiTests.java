@@ -250,6 +250,7 @@ class EmployeeProfileAvailabilityApiTests {
                 .andExpect(jsonPath("$.jobSkillsets[0].careerMonths").value(132))
                 .andExpect(jsonPath("$.currentSkills.length()").value(1))
                 .andExpect(jsonPath("$.currentSkills[0].skillName").value("Java-" + tag))
+                .andExpect(jsonPath("$.currentSkills[0].proficiency").value(3))
                 .andExpect(jsonPath("$.participations.length()").value(1))
                 .andExpect(jsonPath("$.participations[0].participationId").value(activePart))
                 .andExpect(jsonPath("$.participations[0].clients[0].clientId").value(clientId))

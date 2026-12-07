@@ -5,6 +5,7 @@ import com.jevra.server.employee.dto.EmployeeAvailabilityResponse;
 import com.jevra.server.employee.dto.EmployeeDetailResponse;
 import com.jevra.server.employee.dto.EmployeeHoldersResponse;
 import com.jevra.server.employee.dto.EmployeeListResponse;
+import com.jevra.server.graph.CareerGraph;
 import com.jevra.server.profile.ProfileAccessScope;
 import com.jevra.server.profile.ProfileFileException;
 import java.math.BigDecimal;
@@ -240,7 +241,7 @@ public class EmployeeQueryService {
                     .query((rs, rowNum) -> new EmployeeHoldersResponse.Item(
                             rs.getString("employee_id"),
                             rs.getBigDecimal("total_years"),
-                            rs.getString("proficiency"),
+                            CareerGraph.proficiency(rs.getString("proficiency")),
                             null
                     ))
                     .list();
@@ -549,7 +550,7 @@ public class EmployeeQueryService {
                                     rs.getString("skill_name"),
                                     rs.getString("tech_category"),
                                     rs.getString("standard_skill_id"),
-                                    rs.getString("proficiency"),
+                                    CareerGraph.proficiency(rs.getString("proficiency")),
                                     rs.getString("decision_id")
                             ));
                 });

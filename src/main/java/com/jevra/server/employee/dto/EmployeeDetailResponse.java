@@ -52,7 +52,7 @@ public record EmployeeDetailResponse(
             String skillName,
             String techCategory,
             String standardSkillId,
-            String proficiency,
+            Integer proficiency,
             String decisionId
     ) {
     }

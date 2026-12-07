@@ -632,6 +632,12 @@ public class EmployeeSearchService {
                     maxCareerYears = parseNonNegativeNumber(value, field);
                     appliedFilters.put(key, value);
                 }
+                case "careerScope" -> {
+                    if (!(value instanceof String s) || !"total".equals(s)) {
+                        throw invalidField(field, "지금은 전체 경력(total)만 지원합니다.");
+                    }
+                    appliedFilters.put(key, s);
+                }
                 case "period" -> {
                     period = parseSpan(value, field);
                     appliedFilters.put(key, period.toAppliedMap());

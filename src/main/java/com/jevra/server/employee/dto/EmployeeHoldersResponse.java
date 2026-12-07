@@ -27,7 +27,7 @@ public record EmployeeHoldersResponse(
     public record Item(
             String employeeId,
             BigDecimal careerYears,
-            Object level,
+            Integer level,
             Integer careerMonths
     ) {
     }

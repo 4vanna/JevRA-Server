@@ -370,6 +370,7 @@ class EmployeeSearchAndHoldersApiTests {
                 "{\"filters\": {\"minCareerYears\": -1}}",
                 "{\"filters\": {\"minCareerYears\": true}}",
                 "{\"filters\": {\"minCareerYears\": 10, \"maxCareerYears\": 5}}",
+                "{\"filters\": {\"careerScope\": \"role\"}}",
                 "{\"filters\": {\"projectStatus\": \"planned\"}}",
                 "{\"filters\": {\"sameProject\": \"yes\"}}",
                 "{\"filters\": {\"myTeam\": 1}}",
@@ -389,6 +390,15 @@ class EmployeeSearchAndHoldersApiTests {
                     .andExpect(jsonPath("$.field").isNotEmpty())
                     .andExpect(jsonPath("$.detail", containsString(":")));
         }
+
+        // AI query.py가 경력 조건마다 기본 전송하는 careerScope="total"은 unapplied가 아닌 applied로 수락
+        mockMvc.perform(post("/api/v1/employees/search")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filters\": {\"minCareerYears\": 1000, \"careerScope\": \"total\"}}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applied.filters.careerScope").value("total"))
+                .andExpect(jsonPath("$.unapplied.length()").value(0));
     }
 
     @Test
@@ -435,7 +445,7 @@ class EmployeeSearchAndHoldersApiTests {
         String hrToken = bearer(hr);
         User teamLead = createUser(Role.TEAM_LEAD, "HTL-" + tag, emp1);
 
-        // 1) memberSkillId 조회 (HR: 3명, emp2는 careerYears·level 키 자체가 없어야 함)
+        // 1) memberSkillId 조회 (HR: 3명, emp2는 careerYears·level 키 자체가 없어야 함, HIGH=3 / LOW=1)
         mockMvc.perform(get("/api/v1/employees/holders")
                         .param("memberSkillId", ms)
                         .header(HttpHeaders.AUTHORIZATION, hrToken))
@@ -445,13 +455,13 @@ class EmployeeSearchAndHoldersApiTests {
                 .andExpect(jsonPath("$.items.length()").value(3))
                 .andExpect(jsonPath("$.items[0].employeeId").value(emp1))
                 .andExpect(jsonPath("$.items[0].careerYears").value(12.0))
-                .andExpect(jsonPath("$.items[0].level").value("HIGH"))
+                .andExpect(jsonPath("$.items[0].level").value(3))
                 .andExpect(jsonPath("$.items[0]", not(hasKey("careerMonths"))))
                 .andExpect(jsonPath("$.items[1].employeeId").value(emp2))
                 .andExpect(jsonPath("$.items[1]", not(hasKey("careerYears"))))
                 .andExpect(jsonPath("$.items[1]", not(hasKey("level"))))
                 .andExpect(jsonPath("$.items[2].employeeId").value(emp3))
-                .andExpect(jsonPath("$.items[2].level").value("LOW"));
+                .andExpect(jsonPath("$.items[2].level").value(1));
 
         // 2) TEAM_LEAD 스코프: 팀B emp3 제외
         mockMvc.perform(get("/api/v1/employees/holders")
