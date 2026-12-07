@@ -124,8 +124,63 @@ class ChatApiTests {
     }
 
     @Test
+    void passesThroughAgentAnswerWithoutReSearchingNeo4j() throws Exception {
+        AI.body = """
+                {"type": "answer",
+                 "status": "OK",
+                 "message": "조건에 맞는 1명을 찾았어요. 자격증 조건은 반영하지 못했어요.",
+                 "query": {"intent": "employee_search", "filters": {"skillIds": ["S001"]}, "limit": 10},
+                 "resolved": [{"text": "자바", "field": "skillIds", "standardIds": ["S001"], "status": "linked"}],
+                 "results": [{"employeeId": "V001", "name": "김개발", "careerYears": 7.5, "availableFrom": "2026-12"}],
+                 "graph": {"nodes": [{"id": "EMPLOYEE:V001", "type": "EMPLOYEE", "label": "김개발", "properties": {}}],
+                           "edges": [{"type": "WORKED_WITH", "source": "EMPLOYEE:V001", "target": "EMPLOYEE:V002"}]},
+                 "compare": {"status": "OK", "basis": "SKILLSET", "target": {"id": "V001", "years": 5.0, "level": 3}},
+                 "distribution": null,
+                 "names": {"S001": "Java"},
+                 "score": {"conditions": [{"key": "c0", "label": "Java"}], "axes": [{"key": "c0", "label": "Java"}], "ranked": [{"employeeId": "V001", "rank": 1}]},
+                 "unapplied": [{"field": "certificationIds", "reason": "UNSUPPORTED"}],
+                 "evidence": [{"employeeId": "V001", "markdown": "# 경력", "profileStatus": "available"}],
+                 "agent": {"steps": [{"tool": "search_people", "status": "ok"}], "repairs": 0}}""";
+
+        // Neo4j는 bolt://localhost:1로 내려가 있으므로 재검색을 시도하면 503이 난다.
+        chat(QUESTION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("OK")))
+                .andExpect(jsonPath("$.message", is("조건에 맞는 1명을 찾았어요. 자격증 조건은 반영하지 못했어요.")))
+                .andExpect(jsonPath("$.query.intent", is("employee_search")))
+                .andExpect(jsonPath("$.resolved[0].standardIds[0]", is("S001")))
+                .andExpect(jsonPath("$.results[0].employeeId", is("V001")))
+                .andExpect(jsonPath("$.results[0].availableFrom", is("2026-12")))
+                .andExpect(jsonPath("$.graph.nodes[0].id", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.graph.edges[0].id", is("EMPLOYEE:V001-WORKED_WITH-EMPLOYEE:V002")))
+                .andExpect(jsonPath("$.compare.status", is("OK")))
+                .andExpect(jsonPath("$.distribution").doesNotExist())
+                .andExpect(jsonPath("$.names.S001", is("Java")))
+                .andExpect(jsonPath("$.score.ranked[0].rank", is(1)))
+                .andExpect(jsonPath("$.unapplied[0].field", is("certificationIds")))
+                .andExpect(jsonPath("$.evidence[0].profileStatus", is("available")))
+                .andExpect(jsonPath("$.agent.repairs", is(0)));
+
+        AI.body = """
+                {"type": "answer",
+                 "status": "NO_TEAM",
+                 "message": "로그인한 계정에 연결된 팀이 없어 팀원 안에서 찾을 수 없어요.",
+                 "results": []}""";
+
+        chat(QUESTION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("NO_TEAM")))
+                .andExpect(jsonPath("$.message", is("로그인한 계정에 연결된 팀이 없어 팀원 안에서 찾을 수 없어요.")))
+                .andExpect(jsonPath("$.results", hasSize(0)))
+                .andExpect(jsonPath("$.graph.nodes", hasSize(0)))
+                .andExpect(jsonPath("$.graph.edges", hasSize(0)));
+    }
+
+    @Test
     void returns503WhenAiFails() throws Exception {
         for (String body : List.of("not json", "[]", "{}", "{\"type\": \"unknown\"}",
+                "{\"type\": \"answer\", \"status\": \"UNKNOWN\"}",
+                "{\"type\": \"answer\", \"status\": 123}",
                 "{\"type\": \"query\"}",
                 "{\"type\": \"query\", \"intent\": \"something_new\", \"filters\": {}}",
                 "{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": {\"skillIds\": \"S001\"}}",

@@ -5,11 +5,15 @@ import com.jevra.server.ai.AiUnavailableException;
 import com.jevra.server.ai.dto.AiChatRequest;
 import com.jevra.server.chat.dto.ChatRequest;
 import com.jevra.server.chat.dto.ChatResponse;
+import com.jevra.server.dto.GraphData;
+import com.jevra.server.dto.GraphSearchResponse;
 import com.jevra.server.service.Viewer;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -49,6 +53,7 @@ public class ChatService {
             throw ChatException.aiUnavailable(e);
         }
         return switch (String.valueOf(response.get("type"))) {
+            case "answer" -> answer(response, request.conversationId());
             case "query" -> queryHandler.handle(request.question(), askedAt, response, viewer);
             case "clarify" -> clarify(response);
             case "notice" -> notice(String.valueOf(response.get("reason")), request.conversationId());
@@ -65,6 +70,71 @@ public class ChatService {
         }
         return request.history().stream()
                 .map(turn -> new AiChatRequest.Turn(turn.role(), turn.text(), turn.query())).toList();
+    }
+
+    /** AI 에이전트가 검색·평가·비교까지 완료해 돌려준 answer 응답을 재검색 없이 그대로 중계한다. */
+    private static ChatResponse.Answer answer(Map<String, Object> response, String conversationId) {
+        GraphSearchResponse.Status status = parseStatus(response.get("status"), conversationId);
+        return new ChatResponse.Answer(
+                "answer",
+                status,
+                text(response.get("message")),
+                object(response.get("query")),
+                objects(response.get("resolved")),
+                objects(response.get("results")),
+                graph(response.get("graph")),
+                object(response.get("compare")),
+                object(response.get("distribution")),
+                stringMap(response.get("names")),
+                object(response.get("score")),
+                nullableObjects(response.get("unapplied")),
+                nullableObjects(response.get("evidence")),
+                object(response.get("agent"))
+        );
+    }
+
+    private static GraphSearchResponse.Status parseStatus(Object value, String conversationId) {
+        if (value == null) {
+            return GraphSearchResponse.Status.OK;
+        }
+        if (value instanceof String raw) {
+            return switch (raw) {
+                case "OK" -> GraphSearchResponse.Status.OK;
+                case "PLANNED" -> GraphSearchResponse.Status.PLANNED;
+                case "NO_TEAM" -> GraphSearchResponse.Status.NO_TEAM;
+                default -> {
+                    log.warn("AI chat answer returned an unknown status: conversationId={}, status={}",
+                            conversationId, raw);
+                    throw ChatException.aiUnavailable(null);
+                }
+            };
+        }
+        log.warn("AI chat answer returned a non-string status: conversationId={}", conversationId);
+        throw ChatException.aiUnavailable(null);
+    }
+
+    private static GraphData graph(Object value) {
+        if (!(value instanceof Map<?, ?> map)) {
+            return GraphData.EMPTY;
+        }
+        List<GraphData.Node> nodes = map.get("nodes") instanceof List<?> list
+                ? list.stream().map(GraphData.Node::from).filter(Objects::nonNull).toList()
+                : List.of();
+        List<GraphData.Edge> edges = map.get("edges") instanceof List<?> list
+                ? list.stream().map(ChatService::edge).filter(Objects::nonNull).toList()
+                : List.of();
+        return new GraphData(nodes, edges);
+    }
+
+    private static GraphData.Edge edge(Object value) {
+        if (!(value instanceof Map<?, ?> data)
+                || !(data.get("type") instanceof String type)
+                || !(data.get("source") instanceof String source)
+                || !(data.get("target") instanceof String target)) {
+            return null;
+        }
+        String id = data.get("id") instanceof String existing ? existing : source + "-" + type + "-" + target;
+        return new GraphData.Edge(id, type, source, target);
     }
 
     private static ChatResponse clarify(Map<String, Object> response) {
@@ -96,6 +166,24 @@ public class ChatService {
 
     private static List<Map<String, Object>> objects(Object value) {
         return value instanceof List<?> list
-                ? list.stream().map(ChatService::object).filter(java.util.Objects::nonNull).toList() : List.of();
+                ? list.stream().map(ChatService::object).filter(Objects::nonNull).toList() : List.of();
+    }
+
+    private static List<Map<String, Object>> nullableObjects(Object value) {
+        return value instanceof List<?> list
+                ? list.stream().map(ChatService::object).filter(Objects::nonNull).toList() : null;
+    }
+
+    private static Map<String, String> stringMap(Object value) {
+        if (!(value instanceof Map<?, ?> map) || map.isEmpty()) {
+            return Map.of();
+        }
+        var result = new LinkedHashMap<String, String>();
+        map.forEach((k, v) -> {
+            if (k instanceof String key && v instanceof String val) {
+                result.put(key, val);
+            }
+        });
+        return result;
     }
 }
