@@ -8,6 +8,7 @@ import java.time.Duration;
 import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
@@ -38,9 +39,23 @@ public class AiChatClient {
 
     /** @return AI 응답 그대로 (type: query | clarify | notice) */
     public Map<String, Object> chat(AiChatRequest request) {
+        return chat(request, null);
+    }
+
+    /**
+     * AI 챗봇 엔드포인트를 호출하며, 요청자의 Access 토큰이 있으면 Authorization Bearer 헤더로 그대로 전달한다.
+     *
+     * @param bearerToken 요청자의 raw JWT (null/blank면 헤더 생략)
+     * @return AI 응답 그대로 (type: query | clarify | notice)
+     */
+    public Map<String, Object> chat(AiChatRequest request, String bearerToken) {
         try {
-            Map<String, Object> response = client.post().uri("/api/v1/chat")
-                    .contentType(MediaType.APPLICATION_JSON).body(request).retrieve().body(JSON);
+            RestClient.RequestBodySpec spec = client.post().uri("/api/v1/chat")
+                    .contentType(MediaType.APPLICATION_JSON);
+            if (bearerToken != null && !bearerToken.isBlank()) {
+                spec = spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + bearerToken);
+            }
+            Map<String, Object> response = spec.body(request).retrieve().body(JSON);
             if (response == null) {
                 throw new AiUnavailableException("AI chat response is empty", null);
             }

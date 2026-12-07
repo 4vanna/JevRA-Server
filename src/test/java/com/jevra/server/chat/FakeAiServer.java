@@ -18,6 +18,7 @@ class FakeAiServer implements AutoCloseable {
     volatile String lastPath;
     volatile String lastBody;
     volatile String lastUpgrade;
+    volatile String lastAuthorization;
     volatile int calls;
     /** true면 랭킹 요청에는 rankBody로 답한다. */
     volatile boolean rankPathSeparated;
@@ -46,6 +47,7 @@ class FakeAiServer implements AutoCloseable {
             }
             lastPath = path;
             lastUpgrade = exchange.getRequestHeaders().getFirst("Upgrade");
+            lastAuthorization = exchange.getRequestHeaders().getFirst("Authorization");
             lastBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             try {
                 Thread.sleep(delayMillis);
@@ -72,6 +74,7 @@ class FakeAiServer implements AutoCloseable {
         delayMillis = 0;
         lastPath = null;
         lastBody = null;
+        lastAuthorization = null;
         calls = 0;
         rankBody = null;
         lastRankBody = null;
