@@ -71,9 +71,10 @@ public class GraphSearchService {
                     Query.PROJECT_REVIEW, conditions(scope, filters, target, request.resultLimit())));
             case "employee_detail" -> employeeDetail(scope, requiredEmployeeId(target));
             case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
+            case "available_staff" -> availableStaff(scope, filters, target, request.resultLimit());
             case "growth_check" -> growthCheck(scope, filters, target);
-            // 투입 일정, 조직, 직급 데이터가 생기면 연결한다.
-            case "available_staff", "skill_distribution" -> GraphSearchResponse.planned();
+            // 집계 응답 형식이 정해지면 연결한다.
+            case "skill_distribution" -> GraphSearchResponse.planned();
             default -> throw badRequest("Unsupported intent");
         };
     }
@@ -105,6 +106,19 @@ public class GraphSearchService {
         // 팀원은 팀장의 조회 범위 안에 있다.
         var parameters = conditions(Scope.of(Set.copyOf(members)), filters, target, limit);
         // 시점을 말하지 않았으면 이번 달에 보낼 수 있는 사람이다.
+        if (parameters.get("availableBy") == null) {
+            parameters.put("availableBy", YearMonth.now(SEOUL).toString());
+        }
+        return found(withEvidence(repository.execute(Query.EMPLOYEE_SEARCH, parameters)));
+    }
+
+    /**
+     * 신규 프로젝트에 투입할 수 있는 사람을 조회 범위 전체에서 찾는다 (#120, JEV-174).
+     * 투입 일정 데이터가 없어 단기 지원과 같이 참여 기록의 진행 여부와 종료일로 그 달에 비어 있는지 추정한다.
+     */
+    private GraphSearchResponse availableStaff(Scope scope, Filters filters, Target target, int limit) {
+        var parameters = conditions(scope, filters, target, limit);
+        // 시점을 말하지 않았으면 이번 달에 투입할 수 있는 사람이다.
         if (parameters.get("availableBy") == null) {
             parameters.put("availableBy", YearMonth.now(SEOUL).toString());
         }

@@ -168,12 +168,12 @@ class GraphQueryTests {
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {\"employeeName\": \"홍길동\"}",
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {}",
                 "\"intent\": \"similar_experience\", \"filters\": {}, \"target\": {\"similarToProjectId\": \"P0322\"}",
-                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}")) {
+                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}",
+                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 100}")
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
         }
         for (String query : List.of(
-                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
                 "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
                     .andExpect(status().isOk())
