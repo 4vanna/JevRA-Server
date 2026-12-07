@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph.Client;
@@ -44,7 +45,7 @@ import org.springframework.web.context.WebApplicationContext;
  * 그래프 개요({@code GET /api/v1/graph/overview})의 EMPLOYEE 산점도 지표·참여 요약과 조회 범위 제한을 실제 Neo4j로 확인한다.
  */
 @SpringBootTest
-@Import({TestcontainersConfiguration.class, GraphSyncServiceTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class GraphOverviewTests {
     private static final LocalDate LOAD_DATE = LocalDate.of(2026, 11, 30);
 

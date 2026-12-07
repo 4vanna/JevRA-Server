@@ -7,6 +7,7 @@ import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.GraphSyncService;
@@ -23,35 +24,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpHeaders;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.testcontainers.neo4j.Neo4jContainer;
-import org.testcontainers.utility.DockerImageName;
 
 /**
  * #108 (JEV-168) API-016 프로젝트 공식 관계 철회 시 Neo4j CareerGraph 재동기화 통합 검증.
  */
 @SpringBootTest(properties = "jevra.review.graph-sync.enabled=true")
 @AutoConfigureMockMvc
-@Import({TestcontainersConfiguration.class, ProjectOfficialRelationsGraphSyncTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class ProjectOfficialRelationsGraphSyncTests {
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Neo4jConfig {
-        @Bean
-        @ServiceConnection
-        Neo4jContainer neo4jContainer() {
-            return new Neo4jContainer(DockerImageName.parse("neo4j:5.26.32"));
-        }
-    }
 
     @Autowired
     MockMvc mockMvc;

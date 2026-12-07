@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph.Client;
@@ -45,7 +46,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 /** 적재한 데이터가 조회 API에서 올바르게 나오는지 실제 Neo4j로 확인한다. */
 @SpringBootTest
-@Import({TestcontainersConfiguration.class, GraphSyncServiceTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class GraphQueryTests {
     private static final LocalDate LOAD_DATE = LocalDate.of(2026, 11, 30);
 

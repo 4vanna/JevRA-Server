@@ -7,6 +7,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.reset;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.graph.CareerGraph.Client;
 import com.jevra.server.graph.CareerGraph.Employee;
@@ -23,30 +24,16 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
-import org.testcontainers.neo4j.Neo4jContainer;
-import org.testcontainers.utility.DockerImageName;
 
 @SpringBootTest
-@Import({TestcontainersConfiguration.class, GraphSyncServiceTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class GraphSyncServiceTests {
     private static final LocalDate LOAD_DATE = LocalDate.of(2026, 11, 30);
     private static final LocalDate START = LocalDate.of(2026, 1, 1);
     private static final LocalDate END = LocalDate.of(2026, 6, 30);
-
-    @TestConfiguration(proxyBeanMethods = false)
-    static class Neo4jConfig {
-        @Bean
-        @ServiceConnection
-        Neo4jContainer neo4jContainer() {
-            return new Neo4jContainer(DockerImageName.parse("neo4j:5.26.32"));
-        }
-    }
 
     @Autowired
     GraphSyncService service;

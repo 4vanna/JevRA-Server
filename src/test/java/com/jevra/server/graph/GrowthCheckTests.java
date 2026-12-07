@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.when;
 
+import com.jevra.server.Neo4jTestcontainersConfiguration;
 import com.jevra.server.TestcontainersConfiguration;
 import com.jevra.server.dto.GraphSearchRequest;
 import com.jevra.server.dto.GraphSearchRequest.Filters;
@@ -37,7 +38,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
  * <p>팀장 L1의 팀원은 M1(대상), M2, M3이다. O1~O4는 다른 팀이다.
  */
 @SpringBootTest
-@Import({TestcontainersConfiguration.class, GraphSyncServiceTests.Neo4jConfig.class})
+@Import({TestcontainersConfiguration.class, Neo4jTestcontainersConfiguration.class})
 class GrowthCheckTests {
     private static final LocalDate LOAD_DATE = LocalDate.of(2026, 11, 30);
     private static final Viewer LEADER = new Viewer(Role.TEAM_LEAD, "L1");
