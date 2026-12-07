@@ -1,5 +1,6 @@
 package com.jevra.server.employee.load;
 
+import com.jevra.server.graph.load.MemberNames;
 import java.nio.file.Path;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -19,6 +20,8 @@ public final class EmployeeRosterLoadApplication {
     public static void main(String[] args) throws Exception {
         Path aiDirectory = Path.of(args.length > 0 ? args[0] : "../JevRA-AI").toAbsolutePath().normalize();
         var ids = EmployeeRosterLoader.memberIds(aiDirectory.resolve("out/preprocessed"));
+        // 그래프 적재(GraphLoadApplication)와 같은 이름 목록을 쓴다 (#134).
+        var names = MemberNames.read(aiDirectory.resolve(MemberNames.FILE));
 
         String url = required("SPRING_DATASOURCE_URL");
         var dataSource = new DriverManagerDataSource(url, required("PGUSER"), required("PGPASSWORD"));
@@ -26,8 +29,9 @@ public final class EmployeeRosterLoadApplication {
 
         var loader = new EmployeeRosterLoader(JdbcClient.create(dataSource));
         var result = new TransactionTemplate(new DataSourceTransactionManager(dataSource))
-                .execute(status -> loader.load(ids));
-        System.out.println("새로 넣음 " + result.inserted().size() + "명, 이미 있음 " + result.existing().size() + "명");
+                .execute(status -> loader.load(ids, names));
+        System.out.println("새로 넣음 " + result.inserted().size() + "명, 이미 있음 " + result.existing().size()
+                + "명 (그중 이름을 바꿈 " + result.renamed().size() + "명)");
     }
 
     private static String required(String name) {

@@ -1,8 +1,6 @@
 // 후보 랭킹(JevRA-AI docs/chatbot_rank.md)에 보낼 근거. 기간은 YYYY-MM이고 모르면 null이다.
 UNWIND $employeeIds AS employeeId
-MATCH (employee)
-WHERE (employee:Employee OR employee:DemoEmployee OR employee:SampleEmployee)
-  AND toString(coalesce(employee.employeeId, employee.id)) = employeeId
+MATCH (employee:Employee {employeeId: employeeId})
 RETURN employeeId,
        coalesce(employee.jobIds, []) AS jobIds,
        coalesce(employee.skillsetIds, []) AS skillsetIds,
@@ -15,7 +13,15 @@ RETURN employeeId,
        COLLECT {
            MATCH (employee)-[participation:PARTICIPATED_IN]->(project)
            WITH {
-               projectId: toString(coalesce(project.projectId, project.id)),
+               projectId: project.projectId,
+               name: project.name,
+               clientIds: COLLECT {
+                   MATCH (project)-[:FOR_CLIENT]->(client:Client)
+                   WHERE client.clientId IS NOT NULL
+                   RETURN DISTINCT client.clientId AS clientId
+                   ORDER BY clientId
+               },
+               domainIds: coalesce(project.domainIds, []),
                roleIds: coalesce(participation.roles, []),
                skillIds: coalesce(participation.skillIds, []),
                start: substring(toString(participation.startDate), 0, 7),

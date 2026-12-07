@@ -7,6 +7,7 @@ import java.time.Instant;
 /** 경력 파일 단건 상태 조회(API-020, 폴링) 응답. */
 public record ProfileFileDetailResponse(
         String fileId,
+        String submissionId,
         String employeeId,
         String fileName,
         int version,
@@ -15,6 +16,7 @@ public record ProfileFileDetailResponse(
         String latestJobId,
         int autoRetryCount,
         Instant uploadedAt,
+        Instant approvedAt,
         DecisionSummary summary,
         GraphSyncInfo graphSync,
         FailureInfo failure

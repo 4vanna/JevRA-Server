@@ -44,6 +44,13 @@ public class ProfileFileRepository {
      *
      * @return 직원 행이 있거나 새로 만들었으면 {@code true}, 명단에도 계정에도 없으면 {@code false}
      */
+    public boolean employeeExists(String employeeId) {
+        return jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM employee WHERE id = ?)")
+                .param(employeeId)
+                .query(Boolean.class)
+                .single();
+    }
+
     public boolean ensureEmployeeExists(String employeeId) {
         int created = jdbcClient.sql("""
                 INSERT INTO employee (id, display_name)
@@ -88,6 +95,34 @@ public class ProfileFileRepository {
                 .optional();
     }
 
+    /** API-053·058: 구성원의 현재 활성(승인) 경력 파일 원본 조회 참조. */
+    public record ActiveFileMarkdownRef(
+            String fileId,
+            String storagePath,
+            String sha256,
+            Instant uploadedAt
+    ) {
+    }
+
+    /** 구성원의 현재 활성({@code is_active = true}) 경력 파일 메타정보를 조회한다. */
+    public Optional<ActiveFileMarkdownRef> findActiveFileForMarkdown(String employeeId) {
+        return jdbcClient.sql("""
+                SELECT id, storage_path, sha256, uploaded_at
+                FROM profile_file
+                WHERE employee_id = ?
+                  AND is_active = TRUE
+                LIMIT 1
+                """)
+                .param(employeeId)
+                .query((rs, rowNum) -> new ActiveFileMarkdownRef(
+                        rs.getString("id"),
+                        rs.getString("storage_path"),
+                        rs.getString("sha256"),
+                        toInstant(rs.getTimestamp("uploaded_at"))
+                ))
+                .optional();
+    }
+
     public int nextVersion(String employeeId) {
         Integer next = jdbcClient.sql("""
                 SELECT COALESCE(MAX(version), 0) + 1
@@ -112,12 +147,43 @@ public class ProfileFileRepository {
             boolean isActive,
             long uploadedByUserId
     ) {
+        return insertProfileFile(
+                fileId,
+                employeeId,
+                inputKind,
+                fileName,
+                storagePath,
+                sha256,
+                version,
+                status,
+                isActive,
+                uploadedByUserId,
+                null,
+                null
+        );
+    }
+
+    public Instant insertProfileFile(
+            String fileId,
+            String employeeId,
+            ProfileFileInputKind inputKind,
+            String fileName,
+            String storagePath,
+            String sha256,
+            int version,
+            ProfileFileStatus status,
+            boolean isActive,
+            long uploadedByUserId,
+            String submissionId,
+            Instant approvedAt
+    ) {
         Timestamp uploadedAt = jdbcClient.sql("""
                 INSERT INTO profile_file (
                     id, employee_id, input_kind, file_name, storage_path,
-                    sha256, version, status, is_active, uploaded_by
+                    sha256, version, status, is_active, uploaded_by,
+                    submission_id, approved_at
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING uploaded_at
                 """)
                 .params(
@@ -130,7 +196,9 @@ public class ProfileFileRepository {
                         version,
                         status.name(),
                         isActive,
-                        uploadedByUserId
+                        uploadedByUserId,
+                        submissionId,
+                        approvedAt == null ? null : Timestamp.from(approvedAt)
                 )
                 .query(Timestamp.class)
                 .single();
@@ -433,12 +501,14 @@ public class ProfileFileRepository {
 
         String sql = """
                 SELECT pf.id AS file_id,
+                       pf.submission_id,
                        pf.employee_id,
                        pf.file_name,
                        pf.version,
                        pf.status,
                        pf.is_active,
                        pf.uploaded_at,
+                       pf.approved_at,
                        pj.id AS latest_job_id,
                        COALESCE(pj.graph_sync_status, 'NOT_REQUESTED') AS graph_sync_status,
                        COALESCE(pj.auto_retry_count, 0) AS auto_retry_count
@@ -607,12 +677,14 @@ public class ProfileFileRepository {
     public Optional<ProfileFileDetailResponse> findDetailById(String fileId) {
         return jdbcClient.sql("""
                 SELECT pf.id AS file_id,
+                       pf.submission_id,
                        pf.employee_id,
                        pf.file_name,
                        pf.version,
                        pf.status,
                        pf.is_active,
                        pf.uploaded_at,
+                       pf.approved_at,
                        pj.id AS latest_job_id,
                        COALESCE(pj.graph_sync_status, 'NOT_REQUESTED') AS graph_sync_status,
                        COALESCE(pj.auto_retry_count, 0) AS auto_retry_count,
@@ -685,6 +757,7 @@ public class ProfileFileRepository {
     private static ProfileFileListItem mapListItem(ResultSet rs, int rowNum) throws SQLException {
         return new ProfileFileListItem(
                 rs.getString("file_id"),
+                rs.getString("submission_id"),
                 rs.getString("employee_id"),
                 rs.getString("file_name"),
                 rs.getInt("version"),
@@ -693,7 +766,8 @@ public class ProfileFileRepository {
                 rs.getString("latest_job_id"),
                 GraphSyncStatus.valueOf(rs.getString("graph_sync_status")),
                 rs.getInt("auto_retry_count"),
-                toInstant(rs.getTimestamp("uploaded_at"))
+                toInstant(rs.getTimestamp("uploaded_at")),
+                toInstant(rs.getTimestamp("approved_at"))
         );
     }
 
@@ -715,6 +789,7 @@ public class ProfileFileRepository {
 
         return new ProfileFileDetailResponse(
                 rs.getString("file_id"),
+                rs.getString("submission_id"),
                 rs.getString("employee_id"),
                 rs.getString("file_name"),
                 rs.getInt("version"),
@@ -723,6 +798,7 @@ public class ProfileFileRepository {
                 rs.getString("latest_job_id"),
                 rs.getInt("auto_retry_count"),
                 toInstant(rs.getTimestamp("uploaded_at")),
+                toInstant(rs.getTimestamp("approved_at")),
                 new ProfileFileDetailResponse.DecisionSummary(
                         rs.getLong("auto_confirmed"),
                         rs.getLong("review_required"),

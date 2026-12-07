@@ -5,6 +5,7 @@ import jakarta.validation.constraints.DecimalMax;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.YearMonth;
@@ -24,11 +25,14 @@ public record GraphSearchRequest(
 ) {
     private static final String STANDARD_ID = "[A-Z]{1,3}[0-9]{1,4}";
     private static final int MAX_RESULTS = 50;
+    private static final int MAX_AGGREGATE_RESULTS = 1000;
     private static final int MAX_IDS = 100;
 
     public record Filters(
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> skillIds,
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> memberSkillIds,
+            @Size(max = MAX_IDS)
+            List<@NotNull @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String>> personSkills,
             @Pattern(regexp = "all|any") String skillMatch,
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> roleIds,
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> domainIds,
@@ -40,13 +44,14 @@ public record GraphSearchRequest(
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> jobGradeIds,
             @Size(max = MAX_IDS) List<@NotBlank @Pattern(regexp = STANDARD_ID) String> teamIds,
             @Min(0) Integer minCareerYears,
+            @Min(1) Integer maxCareerYears,
             @Pattern(regexp = "total|job") String careerScope,
             @Valid Period period,
             @Valid Period availability,
-            @Pattern(regexp = "ended") String projectStatus
+            @Pattern(regexp = "ended|ongoing") String projectStatus
     ) {
         public static final Filters EMPTY = new Filters(null, null, null, null, null, null, null, null, null, null,
-                null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null);
 
         public record Period(YearMonth from, YearMonth to) {}
     }
@@ -76,8 +81,13 @@ public record GraphSearchRequest(
         public record Suggestion(String standardId, String name, Double probability) {}
     }
 
-    /** 질문이 "100명"처럼 더 많이 달라고 해도 최대 50개까지 돌려준다. */
+    /**
+     * 인력 검색 목적은 최대 50개, 전원 집계가 필요한 목적(project_review·skill_distribution)은 최대 1000개까지 돌려준다.
+     */
     public int resultLimit() {
-        return limit == null ? 20 : Math.min(limit, MAX_RESULTS);
+        int cap = "project_review".equals(intent) || "skill_distribution".equals(intent)
+                ? MAX_AGGREGATE_RESULTS
+                : MAX_RESULTS;
+        return limit == null ? 20 : Math.min(limit, cap);
     }
 }

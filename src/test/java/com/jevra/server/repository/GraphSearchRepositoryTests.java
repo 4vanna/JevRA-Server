@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jevra.server.common.ApiExceptionHandler;
 import com.jevra.server.controller.GraphBrowseController;
+import com.jevra.server.profile.ProfileAccessScope;
 import com.jevra.server.repository.GraphSearchRepository.Query;
 import com.jevra.server.service.GraphBrowseService;
 import java.util.Map;
@@ -22,6 +23,7 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.MediaType;
+import org.springframework.security.web.method.annotation.AuthenticationPrincipalArgumentResolver;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
 /** Neo4j에 연결할 수 없을 때. */
@@ -49,12 +51,14 @@ class GraphSearchRepositoryTests {
 
     @Test
     void apiReturns503Problem() throws Exception {
-        var mockMvc = MockMvcBuilders.standaloneSetup(new GraphBrowseController(new GraphBrowseService(repository)))
+        var mockMvc = MockMvcBuilders.standaloneSetup(new GraphBrowseController(
+                        new GraphBrowseService(repository), new ProfileAccessScope(null)))
+                .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver())
                 .setControllerAdvice(new ApiExceptionHandler())
                 .build();
 
-        for (String path : new String[] {"/api/v1/graph", "/api/v1/graph/nodes/EMPLOYEE:V001",
-                "/api/v1/graph/nodes/EMPLOYEE:V001/neighbors"}) {
+        for (String path : new String[] {"/api/v1/graph", "/api/v1/graph/overview",
+                "/api/v1/graph/nodes/EMPLOYEE:V001", "/api/v1/graph/nodes/EMPLOYEE:V001/neighbors"}) {
             mockMvc.perform(get(path))
                     .andExpect(status().isServiceUnavailable())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))

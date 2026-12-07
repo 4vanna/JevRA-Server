@@ -6,11 +6,11 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jevra.server.TestcontainersConfiguration;
+import com.jevra.server.auth.AccessTokenIssuer;
 import com.jevra.server.graph.CareerGraph.Client;
 import com.jevra.server.graph.CareerGraph.Employee;
 import com.jevra.server.graph.CareerGraph.FactSource;
@@ -19,17 +19,26 @@ import com.jevra.server.graph.CareerGraph.Project;
 import com.jevra.server.graph.CareerGraph.Skill;
 import com.jevra.server.graph.CareerGraph.SkillLink;
 import com.jevra.server.graph.CareerGraph.SkillOrigin;
+import com.jevra.server.user.Role;
+import com.jevra.server.user.User;
+import jakarta.servlet.Filter;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
-import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
+import com.jevra.server.service.GraphSearchCall;
+import com.jevra.server.service.GraphSearchService;
+import com.jevra.server.service.Viewer;
+import jakarta.validation.Validator;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -51,9 +60,30 @@ class GraphQueryTests {
 
     MockMvc mockMvc;
 
+    @Autowired
+    AccessTokenIssuer tokens;
+
+    @Autowired
+    GraphSearchService searchService;
+
+    @Autowired
+    JsonMapper jsonMapper;
+
+    @Autowired
+    Validator validator;
+
+    /** 토큰을 읽어 로그인 사용자를 정하는 실제 보안 필터 */
+    @Autowired
+    @Qualifier("springSecurityFilterChain")
+    Filter securityFilter;
+
     @BeforeEach
     void setUp() {
-        mockMvc = MockMvcBuilders.webAppContextSetup(context).build();
+        // 조회 범위는 AccessScopeMatrixTests에서 확인한다. 여기서는 전사를 보는 HR로 조회한다.
+        String token = tokens.issue(new User(1L, "hr@sk.com", null, "HR", Role.HR, null));
+        mockMvc = MockMvcBuilders.webAppContextSetup(context).addFilters(securityFilter)
+                .defaultRequest(get("/").header(HttpHeaders.AUTHORIZATION, "Bearer " + token))
+                .build();
         neo4j.query("MATCH (n) DETACH DELETE n").run();
     }
 
@@ -96,7 +126,9 @@ class GraphQueryTests {
                 {"type": "query", "intent": "employee_detail", "target": {"employeeId": "V001"}}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002"))))
-                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))));
+                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))))
+                .andExpect(jsonPath("$.results[0].projects[0].clientIds", is(List.of("C02"))))
+                .andExpect(jsonPath("$.results[0].projects[0].domainIds", is(List.of("D01"))));
     }
 
     @Test
@@ -150,18 +182,11 @@ class GraphQueryTests {
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {\"employeeName\": \"홍길동\"}",
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {}",
                 "\"intent\": \"similar_experience\", \"filters\": {}, \"target\": {\"similarToProjectId\": \"P0322\"}",
-                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}")) {
+                "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}",
+                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
+                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 100}")
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
-        }
-        for (String query : List.of(
-                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
-                "\"intent\": \"growth_check\", \"filters\": {\"skillsetIds\": [\"SS13\"]}, \"target\": {\"employeeName\": \"홍길동\"}",
-                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
-            search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status", is("PLANNED")))
-                    .andExpect(jsonPath("$.results", hasSize(0)));
         }
         // 단기 지원은 로그인한 팀장의 팀원 안에서만 찾는다. 로그인 정보가 없으면 찾지 않는다.
         search("""
@@ -199,6 +224,112 @@ class GraphQueryTests {
         assertEmployees("\"availability\": {\"from\": \"2100-01\", \"to\": \"2100-01\"}", "V001", "V003", "V004");
         assertEmployees("\"projectStatus\": \"ended\"", "V001");
         assertEmployees("\"projectIds\": [\"P1002\"], \"projectStatus\": \"ended\"");
+        assertEmployees("\"projectStatus\": \"ongoing\"", "V002", "V003");
+
+        // 미래 예정 참여는 아직 진행 중이 아니다.
+        load("V005", participation("P1005", "e", "2099-01-01", "2099-12-31", false));
+        assertEmployees("\"projectStatus\": \"ongoing\"", "V002", "V003");
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"projectStatus": "ongoing"}}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results[*].projectId", containsInAnyOrder("P1002", "P1003")));
+    }
+
+    @Test
+    void personSkillsMatchesAnySkillInEachGroupAcrossParticipationAndProfile() throws Exception {
+        load("V001", List.of(work("P1001", "a", "S010", "S001")),
+                List.of(skill("S009", "Spring Framework", SkillOrigin.PROJECT),
+                        skill("S010", "Spring Boot", SkillOrigin.PROJECT),
+                        skill("S001", "Java", SkillOrigin.PROJECT)));
+        load("V002", List.of(work("P1001", "b", "S002")),
+                List.of(skill("MS200", "Spring", SkillOrigin.PROFILE),
+                        skill("S002", "Kotlin", SkillOrigin.PROJECT)));
+        load("V003", List.of(work("P1001", "c", "S009")),
+                List.of(skill("S009", "Spring Framework", SkillOrigin.PROJECT)));
+
+        // 묶음1(S009|S010) AND 묶음2(S001|S002): V001(참여 S010+S001), V002(보유 Spring+참여 S002) 통과, V003 제외
+        assertEmployees("\"personSkills\": [[\"S009\", \"S010\"], [\"S001\", \"S002\"]]", "V001", "V002");
+        assertEmployees("\"personSkills\": [[\"S009\", \"S010\"]]", "V001", "V002", "V003");
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"personSkills": [["INVALID"]]}}""")
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void maxCareerYearsExcludesUpperBoundAndUnknownCareer() throws Exception {
+        var participations = List.of(participation("P1001", "a", "2026-01-01", "2026-02-01", false));
+        sync.sync(new CareerGraph(new Employee("V001", "V001", null), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V002", "V002", 3.0), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V003", "V003", 7.0), participations, List.of()), LOAD_DATE);
+        sync.sync(new CareerGraph(new Employee("V004", "V004", 12.0), participations, List.of()), LOAD_DATE);
+
+        // maxCareerYears는 미만 기준([min, max))이며 경력 미상(null)은 제외한다.
+        assertEmployees("\"maxCareerYears\": 7", "V002");
+        assertEmployees("\"minCareerYears\": 7, \"maxCareerYears\": 15", "V003", "V004");
+        for (String invalid : List.of(
+                "{\"minCareerYears\": 10, \"maxCareerYears\": 5}",
+                "{\"minCareerYears\": 5, \"maxCareerYears\": 5}",
+                "{\"maxCareerYears\": 0}")) {
+            search("{\"type\": \"query\", \"intent\": \"employee_search\", \"filters\": " + invalid + "}")
+                    .andExpect(status().isBadRequest());
+        }
+    }
+
+    @Test
+    void keepsEmployeeLevelSkillMatchingWhenProjectConditionPresent() throws Exception {
+        var financeProject = new Project("P1001", "P1001", "운영", 2026, false, List.of("D07"),
+                List.of(new Client("C02", "SK텔레콤", "SK그룹")));
+        var retailProject = new Project("P2001", "P2001", "운영", 2026, false, List.of("D02"),
+                List.of(new Client("C99", "타사", "기타")));
+
+        // V001: 금융 프로젝트(P1001)에서 S001 사용
+        load("V001", List.of(new Participation(financeProject, "a", List.of("R14"), List.of("S001"),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+        // V002: 금융 프로젝트(P1001)는 S009, 다른 프로젝트(P2001)에서 S001 사용
+        load("V002", List.of(
+                new Participation(financeProject, "b1", List.of("R14"), List.of("S009"),
+                        LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9),
+                new Participation(retailProject, "b2", List.of("R14"), List.of("S001"),
+                        LocalDate.parse("2024-01-01"), LocalDate.parse("2024-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT), skill("S009", "Spring", SkillOrigin.PROJECT)));
+        // V003: 금융 프로젝트(P1001)에 참여했고 Java는 보유기술(MS132)에만 있음
+        load("V003", List.of(new Participation(financeProject, "c", List.of("R14"), List.of(),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("MS132", "Java", SkillOrigin.PROFILE)));
+        // V004: 다른 프로젝트(P2001)에서만 Java 사용 (금융 경험 없음)
+        load("V004", List.of(new Participation(retailProject, "d", List.of("R14"), List.of("S001"),
+                LocalDate.parse("2025-01-01"), LocalDate.parse("2025-12-31"), false, null, FactSource.JEV, 0.9)),
+                List.of(skill("S001", "Java", SkillOrigin.PROJECT)));
+
+        // 프로젝트 조건이 함께 있어도 기존처럼 직원 단위 기술(참여·보유기술)과 프로젝트 이력을 각각 만족하면 매칭된다.
+        assertEmployees("\"domainIds\": [\"D07\"], \"skillIds\": [\"S001\"], \"memberSkillIds\": [\"MS132\"]",
+                "V001", "V002", "V003");
+        // 복수 기술(skillMatch=all)도 서로 다른 참여에 걸쳐 보유하고 금융 프로젝트 경험이 있으면 매칭된다.
+        assertEmployees("\"domainIds\": [\"D07\"], \"skillIds\": [\"S001\", \"S009\"]", "V002");
+        assertEmployees("\"clientIds\": [\"C02\"], \"personSkills\": [[\"S001\", \"S002\"]]",
+                "V001", "V002", "V003");
+    }
+
+    @Test
+    void capsEmployeeSearchAtFiftyAndAllowsHigherLimitForProjectReview() throws Exception {
+        for (int i = 0; i < 55; i++) {
+            String projectId = String.format("P%04d", 1000 + i);
+            load("V" + (100 + i), List.of(
+                    participation("P1000", "r-shared-" + i, "2026-01-01", "2026-02-01", false),
+                    participation(projectId, "r-own-" + i, "2025-01-01", "2025-02-01", false)), List.of());
+        }
+
+        // 인력 검색은 기존 상한(50)을 유지한다.
+        search("""
+                {"type": "query", "intent": "employee_search", "filters": {"projectIds": ["P1000"]}, "limit": 100}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results", hasSize(50)));
+        // 집계 목적(project_review)은 50개를 넘어 최대 1000개까지 조회할 수 있다.
+        search("""
+                {"type": "query", "intent": "project_review", "filters": {"clientIds": ["C02"]}, "limit": 100}""")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.results", hasSize(55)));
     }
 
     @Test
@@ -404,6 +535,57 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.truncated", is(true)));
     }
 
+    @Test
+    void overviewReturnsEveryNodeWithoutLimit() throws Exception {
+        load("V001", projects(15), List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
+        load("V002", participation("P1000", "V002:1", "2026-01-01", "2026-02-01", false));
+
+        // 탐색 API의 노드 10개 한도와 달리 전체가 나온다: 직원 2 + 프로젝트 15 + 기술 1 + 고객사 1
+        overview("")
+                .andExpect(jsonPath("$.nodes", hasSize(19)))
+                .andExpect(jsonPath("$.countsByType.EMPLOYEE", is(2)))
+                .andExpect(jsonPath("$.countsByType.PROJECT", is(15)))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(1)))
+                .andExpect(jsonPath("$.countsByType.CLIENT", is(1)))
+                // 연결 많은 순. 같은 프로젝트의 두 참여 행은 이웃 하나로 센다.
+                .andExpect(jsonPath("$.nodes[0].id", is("EMPLOYEE:V001")))
+                .andExpect(jsonPath("$.nodes[0].type", is("EMPLOYEE")))
+                .andExpect(jsonPath("$.nodes[0].label", is("V001")))
+                .andExpect(jsonPath("$.nodes[0].degree", is(17)))
+                .andExpect(jsonPath("$.nodes[1].id", is("CLIENT:C02")))
+                .andExpect(jsonPath("$.nodes[1].degree", is(15)))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'PROJECT:P1000')].degree", is(List.of(3))))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'EMPLOYEE:V002')].degree", is(List.of(2))))
+                .andExpect(jsonPath("$.nodes[0].properties").doesNotExist());
+        overview("nodeTypes=EMPLOYEE,CLIENT")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("EMPLOYEE:V001", "CLIENT:C02", "EMPLOYEE:V002"))))
+                .andExpect(jsonPath("$.countsByType.length()", is(2)))
+                .andExpect(jsonPath("$.countsByType.EMPLOYEE", is(2)))
+                .andExpect(jsonPath("$.countsByType.CLIENT", is(1)));
+    }
+
+    @Test
+    void overviewLeavesOutIsolatedNodesByDefault() throws Exception {
+        load("V001", List.of(), List.of(skill("S100", "Java", SkillOrigin.PROJECT)));
+        neo4j.query("CREATE (:Skill {skillId: 'S999', name: '고립 기술'})").run();
+        neo4j.query("CREATE (:Employee {employeeId: 'V999', name: 'V999'})").run();
+
+        overview("")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("EMPLOYEE:V001", "SKILL:S100"))))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(1)));
+        overview("includeIsolated=true")
+                .andExpect(jsonPath("$.nodes[*].id",
+                        is(List.of("EMPLOYEE:V001", "SKILL:S100", "EMPLOYEE:V999", "SKILL:S999"))))
+                .andExpect(jsonPath("$.nodes[?(@.id == 'SKILL:S999')].degree", is(List.of(0))))
+                .andExpect(jsonPath("$.countsByType.SKILL", is(2)))
+                .andExpect(jsonPath("$.countsByType.PROJECT", is(0)));
+        overview("includeIsolated=true&nodeTypes=SKILL")
+                .andExpect(jsonPath("$.nodes[*].id", is(List.of("SKILL:S100", "SKILL:S999"))));
+        for (String query : List.of("nodeTypes=TEAM", "includeIsolated=maybe")) {
+            mockMvc.perform(get("/api/v1/graph/overview?" + query)).andExpect(status().isBadRequest());
+        }
+    }
+
     private void assertPeriod(String period, String... employeeIds) throws Exception {
         search("""
                 {"type": "query", "intent": "employee_search", "filters": {"period": {%s}}}""".formatted(period))
@@ -417,8 +599,9 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.results[*].employeeId", containsInAnyOrder(employeeIds)));
     }
 
-    private ResultActions search(String body) throws Exception {
-        return mockMvc.perform(post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body));
+    /** 검색은 챗봇 질의 안에서 서비스로 직접 호출된다. 전사를 보는 HR로 찾는다. */
+    private ResultActions search(String body) {
+        return new GraphSearchCall(searchService, jsonMapper, validator).search(new Viewer(Role.HR, null), body);
     }
 
     private ResultActions expand(String nodeId, String query) throws Exception {
@@ -427,6 +610,10 @@ class GraphQueryTests {
 
     private ResultActions browse(String query) throws Exception {
         return mockMvc.perform(get("/api/v1/graph?" + query)).andExpect(status().isOk());
+    }
+
+    private ResultActions overview(String query) throws Exception {
+        return mockMvc.perform(get("/api/v1/graph/overview?" + query)).andExpect(status().isOk());
     }
 
     /** 프로젝트 count개에 참여하고, 첫 프로젝트에는 한 번 더 참여한다. */

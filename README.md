@@ -176,16 +176,18 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | 메서드 | 경로 | 파라미터 | 설명 |
 |---|---|---|---|
 | GET | /api/v1/graph | `centerNodeId`, `depth`(1~2, 기본 1), `limitNodes`(1~10, 기본 10), `limitEdges`(1~200, 기본 100), `nodeTypes` | 그래프 조회. 한도 때문에 일부만 반환하면 `truncated`가 `true` |
+| GET | /api/v1/graph/overview | `nodeTypes`, `includeIsolated`(기본 `false`) | 인재 분석 첫 화면의 점 구름. 노드 수 제한 없이 노드마다 `id`, `type`, `label`, `degree`(서로 다른 이웃 수)를 연결 많은 순으로, 종류별 개수를 `countsByType`으로 반환. 기본값에서는 관계가 없는 노드를 뺌 |
 | GET | /api/v1/graph/nodes/{nodeId} | - | 노드 상세와 종류별 이웃 수(`neighborCounts`) |
 | GET | /api/v1/graph/nodes/{nodeId}/neighbors | `types`, `limit`(1~10, 기본 10), `cursor` | 이웃 확장. `nextCursor`를 `cursor`로 보내 이어서 조회하고, `null`이면 끝 |
 
 - `nodeTypes`: `EMPLOYEE`, `PROJECT`, `SKILL`, `CLIENT`
 - `types`: `PARTICIPATED_IN`, `HAS_SKILL`, `FOR_CLIENT`, `WORKED_WITH`
 - 잘못된 파라미터는 400, 상세·이웃 확장에서 없는 노드는 404, Neo4j에 연결할 수 없으면 503을 응답합니다.
+- [역할별 조회 범위](#역할별-조회-범위) 밖 직원은 노드·관계·이웃 수·`degree`에서 빠집니다. 범위 밖 직원 노드를 상세·이웃 확장·`centerNodeId`로 직접 열면 403(`AUTH_FORBIDDEN`)입니다.
 
-## 그래프 검색 API
+## 그래프 검색 (챗봇 내부)
 
-`POST /api/graph/search` (Bearer). AI 챗봇의 `query`(JevRA-AI `docs/chatbot_query.md`)를 그대로 받습니다.
+별도 HTTP 주소는 없습니다. [챗봇 API](#챗봇-api)(`POST /api/v1/chat`)에서 AI가 질문을 해석해 `query`(JevRA-AI `docs/chatbot_query.md`)를 돌려주면, 서버가 `GraphSearchService`로 로그인 사용자의 조회 범위 안에서 검색합니다. 아래는 목적(`intent`)별 조회 내용입니다.
 
 | intent | 조회 |
 |---|---|
@@ -194,14 +196,21 @@ DB 및 AI 서버 연동은 후속 작업에서 진행합니다.
 | `project_review` | 조건에 맞는 프로젝트와 전체 기술·참여자 |
 | `employee_detail` | `target.employeeId`의 보유기술·프로젝트 전체 |
 | `short_term_support` | 로그인한 팀장이 지금 맡은 팀의 현재 팀원(본인 제외) 중 조건에 맞고 투입 가능한 직원. 시점이 없으면 이번 달 기준. 팀장이 아니거나 현재 팀원이 없으면 `status: NO_TEAM`, 안내 `message`, 빈 결과 |
-| `available_staff`, `growth_check`, `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
+| `available_staff` | [역할별 조회 범위](#역할별-조회-범위) 안에서 조건에 맞고 투입 시점(`filters.availability`)에 투입 가능한 직원. 시점이 없으면 이번 달 기준. 투입 일정 데이터가 없어 참여 기록으로 추정 |
+| `growth_check` | `target.employeeName` 직원 한 명을 전사에서 같은 기술을 가진 직원과 비교할 자료(`compare`). 결과는 그 직원, `graph`는 비어 있음. 같은 이름이 여럿이면 그 직원들을 돌려줘 챗봇이 되묻고, 없거나 조회 범위 밖이면 빈 결과 |
+| `skill_distribution` | 지원 예정 (`status: PLANNED`, 빈 결과) |
 
-- 응답: `{status, message, results, graph}`. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
+- 검색 결과: `{status, message, results, graph, compare}` (챗봇 답변에 그대로 담깁니다). `compare`는 `growth_check`에만 있고 나머지는 `null`입니다. `graph`는 찾은 노드(최대 10개)와 그 노드끼리의 관계만 담습니다. 펼치기는 이웃 확장 API를 사용합니다.
 - 직원 결과에는 후보 랭킹 근거(`jobIds`, `skillsetIds`, `memberSkillIds`, `projects[]` 등)가 함께 있습니다. 그래프에 없는 `availableFrom`은 `null`입니다.
 - `skillIds`와 `memberSkillIds`가 함께 오면 같은 기술로 보고 둘 중 하나만 있어도 충족입니다.
 - `availability`와 `projectStatus`는 참여 기록의 진행 여부와 종료일로 추정합니다.
 - 직무·직무등급·스킬셋은 직원 노드의 속성(`jobIds`, `jobGradeIds`, `skillsetIds`)으로 적재되어 검색 조건으로 쓸 수 있습니다. 노드가 아니라서 그래프 화면에는 보이지 않습니다.
 - 자격·팀은 그래프에 적재되지 않아, 이 조건이 있으면 결과가 나오지 않습니다.
+- `growth_check`의 `compare`: `{status, basis, skillset{id, jobId}, target{id, name, years, level, grade}, holders[]}`.
+  - `memberSkillIds`를 물었으면 `basis: MEMBER_SKILL`로 그 보유기술 숙련도(1~3)와 총 경력을, 아니면 `basis: SKILLSET`으로 스킬셋 숙련도(1~5)와 그 직무 경력을 비교합니다. 스킬셋은 물은 것 중 대상이 가진 것, 없으면 대상의 직무 경력이 가장 긴 것입니다. 대상이 그 보유기술이 없으면 `target.level`은 0입니다.
+  - `holders`는 대상을 뺀 전사 보유자입니다. 조회 범위 안 직원은 `id, name, years(소수 1자리), level, grade`를, 범위 밖 직원은 `years(1년 단위), level`만 담고 순서는 매번 섞습니다.
+  - 보유자가 5명 미만이거나 대상의 숙련도 정보가 없으면 `status: NOT_ENOUGH`, 안내 `message`, 빈 `holders`입니다. 판정(높아요·낮아요)은 앱이 합니다.
+- 모든 목적에서 [역할별 조회 범위](#역할별-조회-범위) 밖 직원은 결과·그래프·랭킹 근거에 나오지 않습니다. `project_review`는 프로젝트는 그대로 보여주고 참여자에서만 빼며, 범위 밖 직원의 `employee_detail`은 빈 결과입니다. 챗봇 API도 같은 검색을 거칩니다.
 
 ## 챗봇 API
 
@@ -282,6 +291,21 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 ```
 
 허용되지 않은 역할로 호출하면 403, 토큰이 없거나 잘못되면 401을 응답합니다.
+
+### 역할별 조회 범위
+
+직원 데이터를 보여주는 프로필·그래프·검색·챗봇 API는 `ProfileAccessScope`로 같은 범위를 적용합니다 (팀 결정 11·12).
+
+| 역할 | 볼 수 있는 직원 |
+|---|---|
+| `HR`, `PM` | 전사 |
+| `TEAM_LEAD` | `team.leader_employee_id`가 본인인 팀의 현재 유효 소속(`organization_membership`의 `is_current`, `is_active`) 팀원 + 본인 |
+| `EMPLOYEE` | 본인 |
+| 역할이 없거나 모르는 역할, 직원이 연결되지 않은 팀장·직원 | 없음 |
+
+- 범위 밖 직원은 목록·그래프·근거에서 빠지고, 그 직원을 직접 열면 403입니다.
+- `employee.current_team_id`는 표시용 캐시라 범위 계산에 쓰지 않습니다.
+- 역할 4종 × 주요 API 권한은 `AccessScopeMatrixTests`에서 확인합니다.
 
 ### 역할 추가 방법
 

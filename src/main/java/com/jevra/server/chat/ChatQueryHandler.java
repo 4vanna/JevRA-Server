@@ -10,6 +10,7 @@ import com.jevra.server.dto.GraphSearchResponse;
 import com.jevra.server.repository.GraphUnavailableException;
 import com.jevra.server.service.GraphSearchService;
 import com.jevra.server.service.Viewer;
+import com.jevra.server.standard.StandardNameResolver;
 import jakarta.validation.Validator;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -30,13 +31,16 @@ public class ChatQueryHandler {
 
     private final GraphSearchService search;
     private final CandidateRanker ranker;
+    private final StandardNameResolver nameResolver;
     private final JsonMapper mapper;
     private final Validator validator;
 
-    public ChatQueryHandler(GraphSearchService search, CandidateRanker ranker, JsonMapper mapper,
+    public ChatQueryHandler(GraphSearchService search, CandidateRanker ranker,
+                            StandardNameResolver nameResolver, JsonMapper mapper,
                             Validator validator) {
         this.search = search;
         this.ranker = ranker;
+        this.nameResolver = nameResolver;
         this.mapper = mapper;
         this.validator = validator;
     }
@@ -58,8 +62,12 @@ public class ChatQueryHandler {
             }
             results = ranked;
         }
-        return new ChatResponse.Answer("answer", found.status(), found.message(), conditions(query),
-                objects(query.get("resolved")), results, graph);
+        Map<String, Object> queryConditions = conditions(query);
+        List<Map<String, Object>> resolved = objects(query.get("resolved"));
+        Map<String, String> names = nameResolver.resolveFrom(
+                queryConditions, resolved, results, found.compare(), found.distribution());
+        return new ChatResponse.Answer("answer", found.status(), found.message(), queryConditions,
+                resolved, results, graph, found.compare(), found.distribution(), names);
     }
 
     /** AI 응답이 약속한 모양이 아니면 사용자 잘못이 아니므로 AI 오류로 알린다. */
@@ -104,10 +112,13 @@ public class ChatQueryHandler {
         return ChatException.graphUnavailable(e);
     }
 
+    /** 직원 행만 본다. 역량 분포 막대({id, name, count})처럼 직원이 아닌 행은 이름이 같아도 되묻지 않는다. */
     private static List<Map<String, Object>> sameNames(GraphSearchRequest request, List<Map<String, Object>> results) {
         String name = request.target() == null ? null : request.target().employeeName();
         return name == null || name.isBlank() ? List.of()
-                : results.stream().filter(row -> name.strip().equals(row.get("name"))).toList();
+                : results.stream()
+                        .filter(row -> row.get("employeeId") != null && name.strip().equals(row.get("name")))
+                        .toList();
     }
 
     /** 같은 이름이 여러 명이면 되묻는다. 고른 보기의 구성원 ID는 AI를 거쳐 target.employeeName으로 돌아온다. */
