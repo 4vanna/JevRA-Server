@@ -6,7 +6,6 @@ import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.is;
 import static org.hamcrest.Matchers.nullValue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -34,8 +33,12 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
+import com.jevra.server.service.GraphSearchCall;
+import com.jevra.server.service.GraphSearchService;
+import com.jevra.server.service.Viewer;
+import jakarta.validation.Validator;
 import org.springframework.test.web.servlet.MockMvc;
+import tools.jackson.databind.json.JsonMapper;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
@@ -59,6 +62,15 @@ class GraphQueryTests {
 
     @Autowired
     AccessTokenIssuer tokens;
+
+    @Autowired
+    GraphSearchService searchService;
+
+    @Autowired
+    JsonMapper jsonMapper;
+
+    @Autowired
+    Validator validator;
 
     /** 토큰을 읽어 로그인 사용자를 정하는 실제 보안 필터 */
     @Autowired
@@ -591,8 +603,9 @@ class GraphQueryTests {
                 .andExpect(jsonPath("$.results[*].employeeId", containsInAnyOrder(employeeIds)));
     }
 
-    private ResultActions search(String body) throws Exception {
-        return mockMvc.perform(post("/api/graph/search").contentType(MediaType.APPLICATION_JSON).content(body));
+    /** 검색은 챗봇 질의 안에서 서비스로 직접 호출된다. 전사를 보는 HR로 찾는다. */
+    private ResultActions search(String body) {
+        return new GraphSearchCall(searchService, jsonMapper, validator).search(new Viewer(Role.HR, null), body);
     }
 
     private ResultActions expand(String nodeId, String query) throws Exception {
