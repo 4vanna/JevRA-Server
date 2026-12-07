@@ -34,7 +34,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * 그래프 검색 ({@code POST /api/graph/search}, 챗봇 조회). 모든 목적에서 로그인 사용자의 조회 범위 밖 직원은
+ * 그래프 검색 (챗봇 질의 {@code POST /api/v1/chat} 안에서 호출, 별도 HTTP 주소 없음). 모든 목적에서 로그인 사용자의 조회 범위 밖 직원은
  * 결과·그래프·랭킹 근거에 나오지 않는다 (HR·PM 전사, 팀장 담당 팀원과 본인, 직원 본인).
  */
 @Service
@@ -90,10 +90,9 @@ public class GraphSearchService {
                     Query.PROJECT_REVIEW, conditions(scope, filters, target, request.resultLimit())));
             case "employee_detail" -> employeeDetail(scope, requiredEmployeeId(target));
             case "short_term_support" -> shortTermSupport(viewer, filters, target, request.resultLimit());
+            case "available_staff" -> availableStaff(scope, filters, target, request.resultLimit());
             case "growth_check" -> growthCheck(scope, filters, target);
             case "skill_distribution" -> skillDistribution(scope, filters, target, request.resultLimit());
-            // 투입 일정 데이터가 생기면 연결한다.
-            case "available_staff" -> GraphSearchResponse.planned();
             default -> throw badRequest("Unsupported intent");
         };
     }
@@ -305,6 +304,19 @@ public class GraphSearchService {
         // 팀원은 팀장의 조회 범위 안에 있다.
         var parameters = conditions(Scope.of(Set.copyOf(members)), filters, target, limit);
         // 시점을 말하지 않았으면 이번 달에 보낼 수 있는 사람이다.
+        if (parameters.get("availableBy") == null) {
+            parameters.put("availableBy", YearMonth.now(SEOUL).toString());
+        }
+        return found(withEvidence(repository.execute(Query.EMPLOYEE_SEARCH, parameters)));
+    }
+
+    /**
+     * 신규 프로젝트에 투입할 수 있는 사람을 조회 범위 전체에서 찾는다 (#120, JEV-174).
+     * 투입 일정 데이터가 없어 단기 지원과 같이 참여 기록의 진행 여부와 종료일로 그 달에 비어 있는지 추정한다.
+     */
+    private GraphSearchResponse availableStaff(Scope scope, Filters filters, Target target, int limit) {
+        var parameters = conditions(scope, filters, target, limit);
+        // 시점을 말하지 않았으면 이번 달에 투입할 수 있는 사람이다.
         if (parameters.get("availableBy") == null) {
             parameters.put("availableBy", YearMonth.now(SEOUL).toString());
         }

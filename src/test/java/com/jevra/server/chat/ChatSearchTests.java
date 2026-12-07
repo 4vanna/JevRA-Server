@@ -290,16 +290,17 @@ class ChatSearchTests {
     }
 
     @Test
-    void tellsPlannedPurposesWithTheConditions() throws Exception {
+    void availableStaffAnswersWithAvailableEmployees() throws Exception {
+        load("V001", "김개발");
+        loadBusy("V002");
         AI.body = """
                 {"type": "query", "intent": "available_staff", "filters": {}, "target": {}, "limit": 20}""";
 
         ask("다음 달 투입 가능한 사람 찾아줘").andExpect(status().isOk())
                 .andExpect(jsonPath("$.type", is("answer")))
-                .andExpect(jsonPath("$.status", is("PLANNED")))
-                .andExpect(jsonPath("$.message").isNotEmpty())
+                .andExpect(jsonPath("$.status", is("OK")))
                 .andExpect(jsonPath("$.query.intent", is("available_staff")))
-                .andExpect(jsonPath("$.results", hasSize(0)))
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V001"))))
                 .andExpect(jsonPath("$.compare").value(nullValue()))
                 .andExpect(jsonPath("$.distribution").value(nullValue()))
                 .andExpect(jsonPath("$.names").isMap());

@@ -166,6 +166,54 @@ class GraphBrowseServiceTests {
         }
     }
 
+    @Test
+    void mapsEmployeeScatterMetricsAndOmitsThemForOtherNodeTypes() {
+        var employeeRow = new HashMap<String, Object>();
+        employeeRow.put("id", "EMPLOYEE:V001");
+        employeeRow.put("type", "EMPLOYEE");
+        employeeRow.put("label", "홍길동");
+        employeeRow.put("degree", 3L);
+        employeeRow.put("careerYears", 8.5);
+        employeeRow.put("ssIds", List.of("SS10", "SS20", "SS30"));
+        employeeRow.put("ssLevels", List.of(2, 4, 5));
+        employeeRow.put("ssCareerMonths", List.of(50, 50, -1));
+        employeeRow.put("profileSkills", List.of(
+                Map.of("id", "MS001", "level", 3L),
+                Map.of("id", "MS002", "level", 2L),
+                Map.of("id", "MS003", "level", 2L)));
+        employeeRow.put("parts", List.of(Map.of(
+                "p", "P1001",
+                "skillIds", List.of("S001", "S009"),
+                "start", "2025-01-01",
+                "end", "2025-12-31")));
+        var projectRow = Map.<String, Object>of(
+                "id", "PROJECT:P1001", "type", "PROJECT", "label", "결제 고도화", "degree", 1L);
+        when(repository.execute(eq(Query.GRAPH_OVERVIEW), anyMap())).thenReturn(List.of(employeeRow, projectRow));
+
+        var response = service.overview(ALL, List.of(), false);
+
+        assertThat(response.nodes()).hasSize(2);
+        var employee = response.nodes().get(0);
+        // 직무 경력(50개월)이 같으면 숙련도가 더 높은 SS20(level 4)을 주력 스킬셋으로 고른다.
+        assertThat(employee.m()).isEqualTo(new com.jevra.server.dto.GraphOverviewResponse.Metrics(4, 4.2, 2.33, 8.5));
+        assertThat(employee.ssIds()).containsExactly("SS10", "SS20", "SS30");
+        assertThat(employee.ssLevels()).containsExactly(2, 4, 5);
+        assertThat(employee.ssYears()).containsExactly(4.2, 4.2, null);
+        assertThat(employee.pfIds()).containsExactly("MS001", "MS002", "MS003");
+        assertThat(employee.pfLevels()).containsExactly(3, 2, 2);
+        assertThat(employee.parts()).containsExactly(new com.jevra.server.dto.GraphOverviewResponse.Participation(
+                "P1001", List.of("S001", "S009"), "2025-01-01", "2025-12-31"));
+
+        var project = response.nodes().get(1);
+        assertThat(project.m()).isNull();
+        assertThat(project.ssIds()).isNull();
+        assertThat(project.ssLevels()).isNull();
+        assertThat(project.ssYears()).isNull();
+        assertThat(project.pfIds()).isNull();
+        assertThat(project.pfLevels()).isNull();
+        assertThat(project.parts()).isNull();
+    }
+
     private void center() {
         when(repository.execute(Query.GRAPH_NODE, Map.of("nodeId", "V001")))
                 .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"))));

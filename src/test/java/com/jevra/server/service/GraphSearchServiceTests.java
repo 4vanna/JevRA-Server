@@ -207,14 +207,21 @@ class GraphSearchServiceTests {
     }
 
     @Test
-    void tellsThatOtherPurposesArePlanned() {
-        var response = service.search(request("available_staff", skills("S001"), Target.EMPTY, null), HR);
+    void findsAvailableStaffWithinTheViewersScope() {
+        when(teamMembers.currentMembers("V100")).thenReturn(List.of("V101"));
 
-        assertThat(response.status()).isEqualTo(Status.PLANNED);
-        assertThat(response.message()).isNotBlank();
-        assertThat(response.results()).isEmpty();
-        assertThat(response.graph().nodes()).isEmpty();
-        verify(repository, never()).execute(any(), anyMap());
+        var response = service.search(request("available_staff", skills("S001"), Target.EMPTY, null), LEADER);
+
+        assertThat(response.status()).isEqualTo(Status.OK);
+        // 단기 지원과 달리 팀원만이 아니라 조회 범위 전체(팀장은 팀원과 본인)에서 찾는다.
+        assertThat(parameters(Query.EMPLOYEE_SEARCH))
+                .containsEntry("skillIds", List.of("S001"))
+                .containsEntry("availableBy", YearMonth.now(ZoneId.of("Asia/Seoul")).toString());
+        assertThat((List<Object>) parameters(Query.EMPLOYEE_SEARCH).get("employeeIds")).containsExactlyInAnyOrder("V100", "V101");
+
+        clearInvocations(repository);
+        service.search(request("available_staff", skills("S001"), Target.EMPTY, null), HR);
+        assertThat(parameters(Query.EMPLOYEE_SEARCH)).containsEntry("employeeIds", null);
     }
 
     @Test
