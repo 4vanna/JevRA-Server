@@ -745,7 +745,7 @@ public class EmployeeQueryService {
         return grouped;
     }
 
-    private Map<String, List<EmployeeDetailResponse.CertificationItem>> loadCertificationsByEmployee(
+    Map<String, List<EmployeeDetailResponse.CertificationItem>> loadCertificationsByEmployee(
             List<String> employeeIds
     ) {
         if (employeeIds.isEmpty()) {
