@@ -129,7 +129,7 @@ class ChatApiTests {
                 {"type": "answer",
                  "status": "OK",
                  "message": "조건에 맞는 1명을 찾았어요. 자격증 조건은 반영하지 못했어요.",
-                 "query": {"intent": "employee_search", "filters": {"skillIds": ["S001"]}, "limit": 10},
+                 "query": {"intent": "employee_search", "branch": "find_people", "filters": {"skillIds": ["S001"]}, "limit": 10},
                  "resolved": [{"text": "자바", "field": "skillIds", "standardIds": ["S001"], "status": "linked"}],
                  "results": [{"employeeId": "V001", "name": "김개발", "careerYears": 7.5, "availableFrom": "2026-12"}],
                  "graph": {"nodes": [{"id": "EMPLOYEE:V001", "type": "EMPLOYEE", "label": "김개발", "properties": {}}],
@@ -139,7 +139,7 @@ class ChatApiTests {
                  "names": {"S001": "Java"},
                  "score": {"conditions": [{"key": "c0", "label": "Java"}], "axes": [{"key": "c0", "label": "Java"}], "ranked": [{"employeeId": "V001", "rank": 1}]},
                  "unapplied": [{"field": "certificationIds", "reason": "UNSUPPORTED"}],
-                 "evidence": [{"employeeId": "V001", "markdown": "# 경력", "profileStatus": "available"}],
+                 "evidence": [{"employeeId": "V001", "markdown": "# 경력", "profileStatus": "available", "nodes": ["PROJECT:P0001"]}],
                  "agent": {"steps": [{"tool": "search_people", "status": "ok"}], "repairs": 0}}""";
 
         // Neo4j는 bolt://localhost:1로 내려가 있으므로 재검색을 시도하면 503이 난다.
@@ -148,6 +148,7 @@ class ChatApiTests {
                 .andExpect(jsonPath("$.status", is("OK")))
                 .andExpect(jsonPath("$.message", is("조건에 맞는 1명을 찾았어요. 자격증 조건은 반영하지 못했어요.")))
                 .andExpect(jsonPath("$.query.intent", is("employee_search")))
+                .andExpect(jsonPath("$.query.branch", is("find_people")))
                 .andExpect(jsonPath("$.resolved[0].standardIds[0]", is("S001")))
                 .andExpect(jsonPath("$.results[0].employeeId", is("V001")))
                 .andExpect(jsonPath("$.results[0].availableFrom", is("2026-12")))
@@ -159,7 +160,21 @@ class ChatApiTests {
                 .andExpect(jsonPath("$.score.ranked[0].rank", is(1)))
                 .andExpect(jsonPath("$.unapplied[0].field", is("certificationIds")))
                 .andExpect(jsonPath("$.evidence[0].profileStatus", is("available")))
+                .andExpect(jsonPath("$.evidence[0].nodes[0]", is("PROJECT:P0001")))
                 .andExpect(jsonPath("$.agent.repairs", is(0)));
+
+        // graph가 생략된 answer에서 Neo4j가 내려가 있어도 503 대신 빈 그래프로 답변을 유지한다.
+        AI.body = """
+                {"type": "answer",
+                 "status": "OK",
+                 "message": "1명을 찾았어요.",
+                 "results": [{"employeeId": "V001", "name": "김개발"}]}""";
+
+        chat(QUESTION).andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.results[0].employeeId", is("V001")))
+                .andExpect(jsonPath("$.graph.nodes", hasSize(0)))
+                .andExpect(jsonPath("$.graph.edges", hasSize(0)));
 
         AI.body = """
                 {"type": "answer",

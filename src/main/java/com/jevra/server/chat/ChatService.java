@@ -72,25 +72,52 @@ public class ChatService {
                 .map(turn -> new AiChatRequest.Turn(turn.role(), turn.text(), turn.query())).toList();
     }
 
-    /** AI 에이전트가 검색·평가·비교까지 완료해 돌려준 answer 응답을 재검색 없이 그대로 중계한다. */
-    private static ChatResponse.Answer answer(Map<String, Object> response, String conversationId) {
+    /**
+     * AI 에이전트가 검색·평가·비교까지 완료해 돌려준 answer 응답을 재검색 없이 그대로 중계한다.
+     * AI가 {@code graph}를 생략(또는 빈 그래프)하면 {@code results}의 정렬된 ID(최대 10개)로 기존 {@code graph(results)}를 채운다.
+     */
+    private ChatResponse.Answer answer(Map<String, Object> response, String conversationId) {
         GraphSearchResponse.Status status = parseStatus(response.get("status"), conversationId);
+        List<Map<String, Object>> results = objects(response.get("results"));
+        Map<String, Object> compare = object(response.get("compare"));
+        Map<String, Object> distribution = object(response.get("distribution"));
+        GraphData graph = resolveGraph(response.get("graph"), status, results, compare, distribution, conversationId);
         return new ChatResponse.Answer(
                 "answer",
                 status,
                 text(response.get("message")),
                 object(response.get("query")),
                 objects(response.get("resolved")),
-                objects(response.get("results")),
-                graph(response.get("graph")),
-                object(response.get("compare")),
-                object(response.get("distribution")),
+                results,
+                graph,
+                compare,
+                distribution,
                 stringMap(response.get("names")),
                 object(response.get("score")),
                 nullableObjects(response.get("unapplied")),
                 nullableObjects(response.get("evidence")),
                 object(response.get("agent"))
         );
+    }
+
+    private GraphData resolveGraph(
+            Object rawGraph,
+            GraphSearchResponse.Status status,
+            List<Map<String, Object>> results,
+            Map<String, Object> compare,
+            Map<String, Object> distribution,
+            String conversationId
+    ) {
+        if (rawGraph instanceof Map<?, ?> map) {
+            GraphData parsed = parseGraph(map);
+            if (!parsed.nodes().isEmpty() || !parsed.edges().isEmpty()) {
+                return parsed;
+            }
+        }
+        if (status != GraphSearchResponse.Status.OK || results.isEmpty() || compare != null || distribution != null) {
+            return GraphData.EMPTY;
+        }
+        return queryHandler.graphOrEmpty(results, conversationId);
     }
 
     private static GraphSearchResponse.Status parseStatus(Object value, String conversationId) {
@@ -113,10 +140,7 @@ public class ChatService {
         throw ChatException.aiUnavailable(null);
     }
 
-    private static GraphData graph(Object value) {
-        if (!(value instanceof Map<?, ?> map)) {
-            return GraphData.EMPTY;
-        }
+    private static GraphData parseGraph(Map<?, ?> map) {
         List<GraphData.Node> nodes = map.get("nodes") instanceof List<?> list
                 ? list.stream().map(GraphData.Node::from).filter(Objects::nonNull).toList()
                 : List.of();
