@@ -54,19 +54,24 @@ class ChatApiTests {
     }
 
     @Test
-    void sendsTheQuestionWithServerDate() throws Exception {
+    void sendsTheQuestionWithServerDateTokenAndRole() throws Exception {
         AI.body = "{\"type\": \"notice\", \"reason\": \"OUT_OF_SCOPE\"}";
+        String token = tokens.issue(new User(1L, "hr@sk.com", null, "인사담당", Role.HR, null));
 
-        chat(QUESTION).andExpect(status().isOk())
+        mockMvc.perform(post("/api/v1/chat").contentType(MediaType.APPLICATION_JSON)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token).content(QUESTION))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.type", is("notice")))
                 .andExpect(jsonPath("$.reason", is("OUT_OF_SCOPE")))
                 .andExpect(jsonPath("$.message").isNotEmpty());
 
         assertThat(AI.lastPath).isEqualTo("/api/v1/chat");
         assertThat(AI.lastUpgrade).isNull();
+        assertThat(AI.lastAuthorization).isEqualTo("Bearer " + token);
         assertThat(sent("$.conversationId")).isEqualTo("c-001");
         assertThat(sent("$.question")).isEqualTo("자바 개발자 찾아줘");
         assertThat(sent("$.askedAt")).isEqualTo(LocalDate.now(ZoneId.of("Asia/Seoul")).toString());
+        assertThat(sent("$.role")).isEqualTo("HR");
         assertThat(sent("$.history")).isEqualTo(List.of());
         assertThat(AI.lastBody).doesNotContain("pending", "option");
     }

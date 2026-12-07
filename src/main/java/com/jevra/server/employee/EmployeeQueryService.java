@@ -3,7 +3,9 @@ package com.jevra.server.employee;
 import com.jevra.server.employee.dto.AvailabilityStatus;
 import com.jevra.server.employee.dto.EmployeeAvailabilityResponse;
 import com.jevra.server.employee.dto.EmployeeDetailResponse;
+import com.jevra.server.employee.dto.EmployeeHoldersResponse;
 import com.jevra.server.employee.dto.EmployeeListResponse;
+import com.jevra.server.graph.CareerGraph;
 import com.jevra.server.profile.ProfileAccessScope;
 import com.jevra.server.profile.ProfileFileException;
 import java.math.BigDecimal;
@@ -179,36 +181,106 @@ public class EmployeeQueryService {
             throw ProfileFileException.forbidden("해당 구성원의 프로필에 접근할 권한이 없습니다.");
         }
 
-        EmployeeDetailResponse.TeamSummary currentTeam = employee.teamId() == null
-                ? null
-                : new EmployeeDetailResponse.TeamSummary(employee.teamId(), employee.teamName());
-        EmployeeDetailResponse.CareerSummary career = employee.hasCareer()
-                ? new EmployeeDetailResponse.CareerSummary(employee.totalYears(), employee.tenureYears())
-                : null;
+        List<String> ids = List.of(targetId);
+        return assembleEmployeeDetails(
+                List.of(employee),
+                loadJobSkillsetsByEmployee(ids),
+                loadCurrentSkillsByEmployee(ids),
+                loadParticipationsByEmployee(ids)
+        ).get(0);
+    }
 
-        List<EmployeeDetailResponse.JobSkillsetItem> jobSkillsets = loadJobSkillsets(targetId);
-        List<EmployeeDetailResponse.CurrentSkillItem> currentSkills = loadCurrentSkills(targetId);
-        List<EmployeeDetailResponse.ParticipationItem> participations = loadParticipations(targetId);
-        List<EmployeeDetailResponse.CoreCompetencyItem> coreCompetencies = loadCoreCompetencies(targetId);
-        List<EmployeeDetailResponse.CertificationItem> certifications = loadCertifications(targetId);
-        List<EmployeeDetailResponse.ExpertActivityItem> expertActivities = loadExpertActivities(targetId);
-        List<EmployeeDetailResponse.AwardItem> awards = loadAwards(targetId);
-        List<EmployeeDetailResponse.PendingReviewItem> pendingReviewItems = loadPendingReviewItems(targetId);
+    /** 보유기술(memberSkillId) 또는 스킬셋(skillsetId) 보유자 목록 조회 (#143, JEV-206). */
+    public EmployeeHoldersResponse getHolders(Jwt jwt, String memberSkillIdRaw, String skillsetIdRaw) {
+        if (memberSkillIdRaw != null && memberSkillIdRaw.isBlank()) {
+            throw ProfileFileException.badRequest("CLIENT_VALIDATION_ERROR", "memberSkillId는 비어 있을 수 없습니다.");
+        }
+        if (skillsetIdRaw != null && skillsetIdRaw.isBlank()) {
+            throw ProfileFileException.badRequest("CLIENT_VALIDATION_ERROR", "skillsetId는 비어 있을 수 없습니다.");
+        }
+        String memberSkillId = trimToNull(memberSkillIdRaw);
+        String skillsetId = trimToNull(skillsetIdRaw);
 
-        return new EmployeeDetailResponse(
-                employee.employeeId(),
-                employee.name(),
-                currentTeam,
-                career,
-                jobSkillsets,
-                currentSkills,
-                participations,
-                coreCompetencies,
-                certifications,
-                expertActivities,
-                awards,
-                pendingReviewItems
-        );
+        if (memberSkillId != null && skillsetId != null) {
+            throw ProfileFileException.badRequest(
+                    "CLIENT_VALIDATION_ERROR",
+                    "memberSkillId와 skillsetId 중 하나만 지정해 주세요."
+            );
+        }
+        if (memberSkillId == null && skillsetId == null) {
+            throw ProfileFileException.badRequest(
+                    "CLIENT_VALIDATION_ERROR",
+                    "memberSkillId 또는 skillsetId 중 하나는 필수입니다."
+            );
+        }
+
+        ProfileAccessScope.Scope scope = accessScope.resolve(jwt);
+        if (scope.isEmpty()) {
+            return memberSkillId != null
+                    ? EmployeeHoldersResponse.forMemberSkill(memberSkillId, List.of())
+                    : EmployeeHoldersResponse.forSkillset(skillsetId, List.of());
+        }
+
+        if (memberSkillId != null) {
+            StringBuilder sql = new StringBuilder("""
+                    SELECT es.employee_id,
+                           pc.total_years,
+                           es.proficiency
+                    FROM employee_skill es
+                    LEFT JOIN profile_career pc ON pc.employee_id = es.employee_id
+                    WHERE es.is_active = TRUE
+                      AND es.member_skill_id = ?
+                    """);
+            List<Object> params = new ArrayList<>();
+            params.add(memberSkillId);
+            appendScopeClause(sql, params, scope, "es.employee_id");
+            sql.append(" ORDER BY es.employee_id ASC");
+
+            List<EmployeeHoldersResponse.Item> items = jdbcClient.sql(sql.toString())
+                    .params(params)
+                    .query((rs, rowNum) -> new EmployeeHoldersResponse.Item(
+                            rs.getString("employee_id"),
+                            rs.getBigDecimal("total_years"),
+                            CareerGraph.proficiency(rs.getString("proficiency")),
+                            null
+                    ))
+                    .list();
+            return EmployeeHoldersResponse.forMemberSkill(memberSkillId, items);
+        }
+
+        StringBuilder sql = new StringBuilder("""
+                SELECT DISTINCT ON (ejs.employee_id)
+                       ejs.employee_id,
+                       pc.total_years,
+                       ejs.level,
+                       ejs.career_months
+                FROM employee_job_skillset ejs
+                JOIN job_grade jg ON jg.id = ejs.job_grade_id
+                LEFT JOIN profile_career pc ON pc.employee_id = ejs.employee_id
+                WHERE ejs.is_active = TRUE
+                  AND ejs.skillset_id = ?
+                """);
+        List<Object> params = new ArrayList<>();
+        params.add(skillsetId);
+        appendScopeClause(sql, params, scope, "ejs.employee_id");
+        sql.append("""
+                 ORDER BY ejs.employee_id ASC,
+                          ejs.level DESC,
+                          jg.sort_order DESC,
+                          ejs.career_months DESC NULLS LAST,
+                          ejs.id ASC
+                """);
+
+        List<EmployeeHoldersResponse.Item> items = jdbcClient.sql(sql.toString())
+                .params(params)
+                .query((rs, rowNum) -> new EmployeeHoldersResponse.Item(
+                        rs.getString("employee_id"),
+                        rs.getBigDecimal("total_years"),
+                        rs.getObject("level") == null ? null : rs.getInt("level"),
+                        rs.getObject("career_months") == null ? null : rs.getInt("career_months")
+                ))
+                .list();
+        return EmployeeHoldersResponse.forSkillset(skillsetId, items);
     }
 
     /** API-036: PM 투입 가능 여부 조회 (participation 기간 비교 + 기술 합집합 필터). */
@@ -335,9 +407,62 @@ public class EmployeeQueryService {
         return result;
     }
 
-    private List<EmployeeDetailResponse.JobSkillsetItem> loadJobSkillsets(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT ejs.id,
+    List<EmployeeDetailResponse> assembleEmployeeDetails(
+            List<EmployeeSummaryRow> employees,
+            Map<String, List<EmployeeDetailResponse.JobSkillsetItem>> jobSkillsetsByEmp,
+            Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> currentSkillsByEmp,
+            Map<String, List<EmployeeDetailResponse.ParticipationItem>> participationsByEmp
+    ) {
+        if (employees.isEmpty()) {
+            return List.of();
+        }
+        List<String> employeeIds = employees.stream().map(EmployeeSummaryRow::employeeId).toList();
+        Map<String, List<EmployeeDetailResponse.CoreCompetencyItem>> coreByEmp =
+                loadCoreCompetenciesByEmployee(employeeIds);
+        Map<String, List<EmployeeDetailResponse.CertificationItem>> certByEmp =
+                loadCertificationsByEmployee(employeeIds);
+        Map<String, List<EmployeeDetailResponse.ExpertActivityItem>> expertByEmp =
+                loadExpertActivitiesByEmployee(employeeIds);
+        Map<String, List<EmployeeDetailResponse.AwardItem>> awardByEmp =
+                loadAwardsByEmployee(employeeIds);
+        Map<String, List<EmployeeDetailResponse.PendingReviewItem>> pendingByEmp =
+                loadPendingReviewItemsByEmployee(employeeIds);
+
+        return employees.stream()
+                .map(employee -> {
+                    String empId = employee.employeeId();
+                    EmployeeDetailResponse.TeamSummary currentTeam = employee.teamId() == null
+                            ? null
+                            : new EmployeeDetailResponse.TeamSummary(employee.teamId(), employee.teamName());
+                    EmployeeDetailResponse.CareerSummary career = employee.hasCareer()
+                            ? new EmployeeDetailResponse.CareerSummary(employee.totalYears(), employee.tenureYears())
+                            : null;
+                    return new EmployeeDetailResponse(
+                            empId,
+                            employee.name(),
+                            currentTeam,
+                            career,
+                            jobSkillsetsByEmp.getOrDefault(empId, List.of()),
+                            currentSkillsByEmp.getOrDefault(empId, List.of()),
+                            participationsByEmp.getOrDefault(empId, List.of()),
+                            coreByEmp.getOrDefault(empId, List.of()),
+                            certByEmp.getOrDefault(empId, List.of()),
+                            expertByEmp.getOrDefault(empId, List.of()),
+                            awardByEmp.getOrDefault(empId, List.of()),
+                            pendingByEmp.getOrDefault(empId, List.of())
+                    );
+                })
+                .toList();
+    }
+
+    Map<String, List<EmployeeDetailResponse.JobSkillsetItem>> loadJobSkillsetsByEmployee(List<String> employeeIds) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.JobSkillsetItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT ejs.employee_id,
+                       ejs.id,
                        j.id AS job_id,
                        j.name AS job_name,
                        j.job_definition,
@@ -358,36 +483,45 @@ public class EmployeeQueryService {
                 JOIN job_grade jg ON jg.id = ejs.job_grade_id
                 JOIN skillset ss ON ss.id = ejs.skillset_id
                 JOIN job j ON j.id = ss.job_id
-                WHERE ejs.employee_id = ?
-                  AND ejs.is_active = TRUE
-                ORDER BY ejs.level DESC, jg.sort_order DESC, ss.name ASC
+                WHERE ejs.is_active = TRUE
+                  AND ejs.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY ejs.employee_id ASC, ejs.level DESC, jg.sort_order DESC, ss.name ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.JobSkillsetItem(
-                        rs.getString("id"),
-                        rs.getString("job_id"),
-                        rs.getString("job_name"),
-                        rs.getString("job_definition"),
-                        rs.getString("job_grade_id"),
-                        rs.getString("job_grade_name"),
-                        rs.getString("skillset_id"),
-                        rs.getString("skillset_name"),
-                        rs.getString("skillset_scope"),
-                        rs.getString("source_kind"),
-                        rs.getInt("level"),
-                        rs.getObject("career_months") == null ? null : rs.getInt("career_months"),
-                        toLocalDate(rs.getDate("granted_date")),
-                        rs.getString("description"),
-                        rs.getString("level_reason"),
-                        rs.getString("source_row_id"),
-                        rs.getString("decision_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.JobSkillsetItem(
+                                    rs.getString("id"),
+                                    rs.getString("job_id"),
+                                    rs.getString("job_name"),
+                                    rs.getString("job_definition"),
+                                    rs.getString("job_grade_id"),
+                                    rs.getString("job_grade_name"),
+                                    rs.getString("skillset_id"),
+                                    rs.getString("skillset_name"),
+                                    rs.getString("skillset_scope"),
+                                    rs.getString("source_kind"),
+                                    rs.getInt("level"),
+                                    rs.getObject("career_months") == null ? null : rs.getInt("career_months"),
+                                    toLocalDate(rs.getDate("granted_date")),
+                                    rs.getString("description"),
+                                    rs.getString("level_reason"),
+                                    rs.getString("source_row_id"),
+                                    rs.getString("decision_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.CurrentSkillItem> loadCurrentSkills(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT es.member_skill_id,
+    Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> loadCurrentSkillsByEmployee(List<String> employeeIds) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT es.employee_id,
+                       es.member_skill_id,
                        msc.skill_name,
                        tc.category AS tech_category,
                        msc.skill_id AS standard_skill_id,
@@ -396,9 +530,11 @@ public class EmployeeQueryService {
                 FROM employee_skill es
                 JOIN member_skill_catalog msc ON msc.id = es.member_skill_id
                 JOIN tech_category tc ON tc.id = msc.tech_category_id
-                WHERE es.employee_id = ?
-                  AND es.is_active = TRUE
-                ORDER BY CASE es.proficiency
+                WHERE es.is_active = TRUE
+                  AND es.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY es.employee_id ASC,
+                         CASE es.proficiency
                              WHEN 'HIGH' THEN 1
                              WHEN 'MEDIUM' THEN 2
                              WHEN 'LOW' THEN 3
@@ -406,21 +542,28 @@ public class EmployeeQueryService {
                          END ASC,
                          msc.skill_name ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.CurrentSkillItem(
-                        rs.getString("member_skill_id"),
-                        rs.getString("skill_name"),
-                        rs.getString("tech_category"),
-                        rs.getString("standard_skill_id"),
-                        rs.getString("proficiency"),
-                        rs.getString("decision_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.CurrentSkillItem(
+                                    rs.getString("member_skill_id"),
+                                    rs.getString("skill_name"),
+                                    rs.getString("tech_category"),
+                                    rs.getString("standard_skill_id"),
+                                    CareerGraph.proficiency(rs.getString("proficiency")),
+                                    rs.getString("decision_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.ParticipationItem> loadParticipations(String employeeId) {
+    Map<String, List<EmployeeDetailResponse.ParticipationItem>> loadParticipationsByEmployee(List<String> employeeIds) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
         List<ParticipationHeaderRow> headers = jdbcClient.sql("""
-                SELECT p.id AS participation_id,
+                SELECT p.employee_id,
+                       p.id AS participation_id,
                        p.project_id,
                        pr.name AS project_name,
                        pr.business_type,
@@ -435,15 +578,18 @@ public class EmployeeQueryService {
                        p.decision_id
                 FROM participation p
                 JOIN project pr ON pr.id = p.project_id
-                WHERE p.employee_id = ?
-                  AND p.is_active = TRUE
-                ORDER BY p.is_ongoing DESC,
+                WHERE p.is_active = TRUE
+                  AND p.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY p.employee_id ASC,
+                         p.is_ongoing DESC,
                          COALESCE(p.end_date, p.start_date) DESC NULLS LAST,
                          COALESCE(p.end_month, p.start_month) DESC NULLS LAST,
                          p.id ASC
                 """)
-                .param(employeeId)
+                .params(employeeIds)
                 .query((rs, rowNum) -> new ParticipationHeaderRow(
+                        rs.getString("employee_id"),
                         rs.getString("participation_id"),
                         rs.getString("project_id"),
                         rs.getString("project_name"),
@@ -461,7 +607,7 @@ public class EmployeeQueryService {
                 .list();
 
         if (headers.isEmpty()) {
-            return List.of();
+            return Map.of();
         }
 
         List<String> participationIds = headers.stream().map(ParticipationHeaderRow::participationId).toList();
@@ -476,7 +622,7 @@ public class EmployeeQueryService {
                 JOIN role r ON r.id = pr.role_id
                 WHERE pr.participation_id IN (""" + placeholders(participationIds.size()) + """
                 )
-                ORDER BY r.name ASC
+                ORDER BY pr.participation_id ASC, r.name ASC, r.id ASC
                 """)
                 .params(participationIds)
                 .query(rs -> {
@@ -496,7 +642,7 @@ public class EmployeeQueryService {
                 JOIN skill s ON s.id = ps.skill_id
                 WHERE ps.participation_id IN (""" + placeholders(participationIds.size()) + """
                 )
-                ORDER BY s.name ASC
+                ORDER BY ps.participation_id ASC, s.name ASC, s.id ASC
                 """)
                 .params(participationIds)
                 .query(rs -> {
@@ -508,83 +654,109 @@ public class EmployeeQueryService {
                             ));
                 });
 
-        Map<String, List<String>> clientsByProject = new HashMap<>();
+        Map<String, List<EmployeeDetailResponse.ParticipationClientItem>> clientsByProject = new HashMap<>();
         jdbcClient.sql("""
-                SELECT DISTINCT pc.project_id, c.name
+                SELECT DISTINCT pc.project_id, c.id AS client_id, c.name
                 FROM project_client pc
                 JOIN client c ON c.id = pc.client_id
                 WHERE pc.is_active = TRUE
                   AND pc.project_id IN (""" + placeholders(projectIds.size()) + """
                 )
-                ORDER BY c.name ASC
+                ORDER BY pc.project_id ASC, c.name ASC, c.id ASC
                 """)
                 .params(projectIds)
                 .query(rs -> {
                     clientsByProject
                             .computeIfAbsent(rs.getString("project_id"), ignored -> new ArrayList<>())
-                            .add(rs.getString("name"));
+                            .add(new EmployeeDetailResponse.ParticipationClientItem(
+                                    rs.getString("client_id"),
+                                    rs.getString("name")
+                            ));
                 });
 
-        Map<String, List<String>> domainsByProject = new HashMap<>();
+        Map<String, List<EmployeeDetailResponse.ParticipationDomainItem>> domainsByProject = new HashMap<>();
         jdbcClient.sql("""
-                SELECT DISTINCT pd.project_id, d.name
+                SELECT DISTINCT pd.project_id, d.id AS domain_id, d.name
                 FROM project_domain pd
                 JOIN domain d ON d.id = pd.domain_id
                 WHERE pd.is_active = TRUE
                   AND pd.project_id IN (""" + placeholders(projectIds.size()) + """
                 )
-                ORDER BY d.name ASC
+                ORDER BY pd.project_id ASC, d.name ASC, d.id ASC
                 """)
                 .params(projectIds)
                 .query(rs -> {
                     domainsByProject
                             .computeIfAbsent(rs.getString("project_id"), ignored -> new ArrayList<>())
-                            .add(rs.getString("name"));
+                            .add(new EmployeeDetailResponse.ParticipationDomainItem(
+                                    rs.getString("domain_id"),
+                                    rs.getString("name")
+                            ));
                 });
 
-        return headers.stream()
-                .map(h -> new EmployeeDetailResponse.ParticipationItem(
-                        h.participationId(),
-                        h.projectId(),
-                        h.projectName(),
-                        h.businessType(),
-                        clientsByProject.getOrDefault(h.projectId(), List.of()),
-                        domainsByProject.getOrDefault(h.projectId(), List.of()),
-                        h.startDate(),
-                        h.endDate(),
-                        h.startMonth(),
-                        h.endMonth(),
-                        h.isOngoing(),
-                        h.relationType(),
-                        h.achievement(),
-                        rolesByPart.getOrDefault(h.participationId(), List.of()),
-                        skillsByPart.getOrDefault(h.participationId(), List.of()),
-                        h.sourceRowId(),
-                        h.decisionId()
-                ))
-                .toList();
+        Map<String, List<EmployeeDetailResponse.ParticipationItem>> grouped = new HashMap<>();
+        for (ParticipationHeaderRow h : headers) {
+            grouped.computeIfAbsent(h.employeeId(), ignored -> new ArrayList<>())
+                    .add(new EmployeeDetailResponse.ParticipationItem(
+                            h.participationId(),
+                            h.projectId(),
+                            h.projectName(),
+                            h.businessType(),
+                            clientsByProject.getOrDefault(h.projectId(), List.of()),
+                            domainsByProject.getOrDefault(h.projectId(), List.of()),
+                            h.startDate(),
+                            h.endDate(),
+                            h.startMonth(),
+                            h.endMonth(),
+                            h.isOngoing(),
+                            h.relationType(),
+                            h.achievement(),
+                            rolesByPart.getOrDefault(h.participationId(), List.of()),
+                            skillsByPart.getOrDefault(h.participationId(), List.of()),
+                            h.sourceRowId(),
+                            h.decisionId()
+                    ));
+        }
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.CoreCompetencyItem> loadCoreCompetencies(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT id, sentence, source_row_id
+    private Map<String, List<EmployeeDetailResponse.CoreCompetencyItem>> loadCoreCompetenciesByEmployee(
+            List<String> employeeIds
+    ) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.CoreCompetencyItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT employee_id, id, sentence, source_row_id
                 FROM core_competency
-                WHERE employee_id = ?
-                  AND is_active = TRUE
-                ORDER BY id ASC
+                WHERE is_active = TRUE
+                  AND employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY employee_id ASC, id ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.CoreCompetencyItem(
-                        rs.getString("id"),
-                        rs.getString("sentence"),
-                        rs.getString("source_row_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.CoreCompetencyItem(
+                                    rs.getString("id"),
+                                    rs.getString("sentence"),
+                                    rs.getString("source_row_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.CertificationItem> loadCertifications(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT ec.id,
+    private Map<String, List<EmployeeDetailResponse.CertificationItem>> loadCertificationsByEmployee(
+            List<String> employeeIds
+    ) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.CertificationItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT ec.employee_id,
+                       ec.id,
                        ec.certification_id,
                        cm.name,
                        cm.cert_type,
@@ -593,68 +765,97 @@ public class EmployeeQueryService {
                        ec.decision_id
                 FROM employee_certification ec
                 JOIN certification_master cm ON cm.id = ec.certification_id
-                WHERE ec.employee_id = ?
-                  AND ec.is_active = TRUE
-                ORDER BY ec.acquired_date DESC NULLS LAST, cm.name ASC
+                WHERE ec.is_active = TRUE
+                  AND ec.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY ec.employee_id ASC, ec.acquired_date DESC NULLS LAST, cm.name ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.CertificationItem(
-                        rs.getString("id"),
-                        rs.getString("certification_id"),
-                        rs.getString("name"),
-                        rs.getString("cert_type"),
-                        rs.getString("issuer"),
-                        toLocalDate(rs.getDate("acquired_date")),
-                        rs.getString("decision_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.CertificationItem(
+                                    rs.getString("id"),
+                                    rs.getString("certification_id"),
+                                    rs.getString("name"),
+                                    rs.getString("cert_type"),
+                                    rs.getString("issuer"),
+                                    toLocalDate(rs.getDate("acquired_date")),
+                                    rs.getString("decision_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.ExpertActivityItem> loadExpertActivities(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT id, title, scope, activity_type, start_date, end_date, description, source_row_id
+    private Map<String, List<EmployeeDetailResponse.ExpertActivityItem>> loadExpertActivitiesByEmployee(
+            List<String> employeeIds
+    ) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.ExpertActivityItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT employee_id, id, title, scope, activity_type, start_date, end_date, description, source_row_id
                 FROM expert_activity
-                WHERE employee_id = ?
-                  AND is_active = TRUE
-                ORDER BY start_date DESC NULLS LAST, id ASC
+                WHERE is_active = TRUE
+                  AND employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY employee_id ASC, start_date DESC NULLS LAST, id ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.ExpertActivityItem(
-                        rs.getString("id"),
-                        rs.getString("title"),
-                        rs.getString("scope"),
-                        rs.getString("activity_type"),
-                        toLocalDate(rs.getDate("start_date")),
-                        toLocalDate(rs.getDate("end_date")),
-                        rs.getString("description"),
-                        rs.getString("source_row_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.ExpertActivityItem(
+                                    rs.getString("id"),
+                                    rs.getString("title"),
+                                    rs.getString("scope"),
+                                    rs.getString("activity_type"),
+                                    toLocalDate(rs.getDate("start_date")),
+                                    toLocalDate(rs.getDate("end_date")),
+                                    rs.getString("description"),
+                                    rs.getString("source_row_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.AwardItem> loadAwards(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT id, title, award_date, awarded_by, reason, source_row_id
+    private Map<String, List<EmployeeDetailResponse.AwardItem>> loadAwardsByEmployee(List<String> employeeIds) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.AwardItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT employee_id, id, title, award_date, awarded_by, reason, source_row_id
                 FROM award
-                WHERE employee_id = ?
-                  AND is_active = TRUE
-                ORDER BY award_date DESC NULLS LAST, id ASC
+                WHERE is_active = TRUE
+                  AND employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
+                ORDER BY employee_id ASC, award_date DESC NULLS LAST, id ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.AwardItem(
-                        rs.getString("id"),
-                        rs.getString("title"),
-                        toLocalDate(rs.getDate("award_date")),
-                        rs.getString("awarded_by"),
-                        rs.getString("reason"),
-                        rs.getString("source_row_id")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.AwardItem(
+                                    rs.getString("id"),
+                                    rs.getString("title"),
+                                    toLocalDate(rs.getDate("award_date")),
+                                    rs.getString("awarded_by"),
+                                    rs.getString("reason"),
+                                    rs.getString("source_row_id")
+                            ));
+                });
+        return grouped;
     }
 
-    private List<EmployeeDetailResponse.PendingReviewItem> loadPendingReviewItems(String employeeId) {
-        return jdbcClient.sql("""
-                SELECT dl.id AS decision_id,
+    private Map<String, List<EmployeeDetailResponse.PendingReviewItem>> loadPendingReviewItemsByEmployee(
+            List<String> employeeIds
+    ) {
+        if (employeeIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<EmployeeDetailResponse.PendingReviewItem>> grouped = new HashMap<>();
+        jdbcClient.sql("""
+                SELECT sr.employee_id,
+                       dl.id AS decision_id,
                        pf.id AS file_id,
                        dl.source_row_id,
                        sr.line,
@@ -667,26 +868,30 @@ public class EmployeeQueryService {
                 FROM decision_log dl
                 JOIN source_row sr ON sr.id = dl.source_row_id
                 JOIN profile_file pf ON pf.id = sr.file_id
-                WHERE sr.employee_id = ?
+                WHERE sr.employee_id IN (""" + placeholders(employeeIds.size()) + """
+                )
                   AND dl.is_latest = TRUE
                   AND dl.status = 'REVIEW_REQUIRED'
                   AND (pf.is_active = TRUE OR pf.status = 'REVIEW_REQUIRED')
-                ORDER BY pf.version DESC, sr.line ASC, dl.fragment_index ASC
+                ORDER BY sr.employee_id ASC, pf.version DESC, sr.line ASC, dl.fragment_index ASC
                 """)
-                .param(employeeId)
-                .query((rs, rowNum) -> new EmployeeDetailResponse.PendingReviewItem(
-                        rs.getString("decision_id"),
-                        rs.getString("file_id"),
-                        rs.getString("source_row_id"),
-                        rs.getInt("line"),
-                        rs.getString("section"),
-                        rs.getString("source_field"),
-                        rs.getString("entity_type"),
-                        rs.getString("raw_text"),
-                        rs.getString("hr_reason"),
-                        rs.getBigDecimal("confidence")
-                ))
-                .list();
+                .params(employeeIds)
+                .query(rs -> {
+                    grouped.computeIfAbsent(rs.getString("employee_id"), ignored -> new ArrayList<>())
+                            .add(new EmployeeDetailResponse.PendingReviewItem(
+                                    rs.getString("decision_id"),
+                                    rs.getString("file_id"),
+                                    rs.getString("source_row_id"),
+                                    rs.getInt("line"),
+                                    rs.getString("section"),
+                                    rs.getString("source_field"),
+                                    rs.getString("entity_type"),
+                                    rs.getString("raw_text"),
+                                    rs.getString("hr_reason"),
+                                    rs.getBigDecimal("confidence")
+                            ));
+                });
+        return grouped;
     }
 
     private List<EmployeeSummaryRow> loadAvailabilityCandidates(
@@ -1112,7 +1317,7 @@ public class EmployeeQueryService {
         return List.copyOf(result);
     }
 
-    private static void appendScopeClause(
+    static void appendScopeClause(
             StringBuilder sql,
             List<Object> params,
             ProfileAccessScope.Scope scope,
@@ -1138,7 +1343,7 @@ public class EmployeeQueryService {
         }
     }
 
-    private static String placeholders(int count) {
+    static String placeholders(int count) {
         return String.join(", ", Collections.nCopies(count, "?"));
     }
 
@@ -1157,7 +1362,7 @@ public class EmployeeQueryService {
     private record QueryWindow(LocalDate startDate, LocalDate endDate, YearMonth startMonth, YearMonth endMonth) {
     }
 
-    private record EmployeeSummaryRow(
+    record EmployeeSummaryRow(
             String employeeId,
             String name,
             String teamId,
@@ -1166,7 +1371,7 @@ public class EmployeeQueryService {
             BigDecimal tenureYears,
             boolean hasCareer
     ) {
-        private EmployeeSummaryRow(
+        EmployeeSummaryRow(
                 String employeeId,
                 String name,
                 String teamId,
@@ -1178,6 +1383,7 @@ public class EmployeeQueryService {
     }
 
     private record ParticipationHeaderRow(
+            String employeeId,
             String participationId,
             String projectId,
             String projectName,

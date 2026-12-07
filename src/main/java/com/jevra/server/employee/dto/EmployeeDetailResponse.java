@@ -52,7 +52,7 @@ public record EmployeeDetailResponse(
             String skillName,
             String techCategory,
             String standardSkillId,
-            String proficiency,
+            Integer proficiency,
             String decisionId
     ) {
     }
@@ -62,8 +62,8 @@ public record EmployeeDetailResponse(
             String projectId,
             String projectName,
             String businessType,
-            List<String> clients,
-            List<String> domains,
+            List<ParticipationClientItem> clients,
+            List<ParticipationDomainItem> domains,
             LocalDate startDate,
             LocalDate endDate,
             String startMonth,
@@ -76,6 +76,12 @@ public record EmployeeDetailResponse(
             String sourceRowId,
             String decisionId
     ) {
+    }
+
+    public record ParticipationClientItem(String clientId, String name) {
+    }
+
+    public record ParticipationDomainItem(String domainId, String name) {
     }
 
     public record ParticipationRoleItem(String roleId, String name, String relationType) {

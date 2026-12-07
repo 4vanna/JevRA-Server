@@ -34,7 +34,8 @@ public class ChatController {
     )
     @PostMapping
     public ChatResponse chat(@Valid @RequestBody ChatRequest request, @AuthenticationPrincipal Jwt jwt) {
-        return service.chat(request, Viewer.from(jwt));
+        String accessToken = jwt == null ? null : jwt.getTokenValue();
+        return service.chat(request, Viewer.from(jwt), accessToken);
     }
 
     @ExceptionHandler
