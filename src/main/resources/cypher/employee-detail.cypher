@@ -19,6 +19,13 @@ RETURN employee.employeeId AS employeeId,
            RETURN DISTINCT {
                projectId: project.projectId,
                name: project.name,
+               clientIds: COLLECT {
+                   MATCH (project)-[:FOR_CLIENT]->(client:Client)
+                   WHERE client.clientId IS NOT NULL
+                   RETURN DISTINCT client.clientId AS clientId
+                   ORDER BY clientId
+               },
+               domainIds: coalesce(project.domainIds, []),
                roleIds: coalesce(participation.roles, []),
                skillIds: coalesce(participation.skillIds, []),
                start: participation.startDate,

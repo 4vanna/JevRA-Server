@@ -290,17 +290,65 @@ class ChatSearchTests {
     }
 
     @Test
-    void tellsPlannedPurposesWithTheConditions() throws Exception {
+    void availableStaffAnswersWithAvailableEmployees() throws Exception {
+        load("V001", "김개발");
+        loadBusy("V002");
+        AI.body = """
+                {"type": "query", "intent": "available_staff", "filters": {}, "target": {}, "limit": 20}""";
+
+        ask("다음 달 투입 가능한 사람 찾아줘").andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("OK")))
+                .andExpect(jsonPath("$.query.intent", is("available_staff")))
+                .andExpect(jsonPath("$.results[*].employeeId", is(List.of("V001"))))
+                .andExpect(jsonPath("$.compare").value(nullValue()))
+                .andExpect(jsonPath("$.distribution").value(nullValue()))
+                .andExpect(jsonPath("$.names").isMap());
+    }
+
+    @Test
+    void answersWithProjectClientDomainAndStandardNamesDictionary() throws Exception {
+        load("V001", "김개발");
+        AI.body = SEARCH;
+
+        ask("자바 개발자 찾아줘").andExpect(status().isOk())
+                .andExpect(jsonPath("$.type", is("answer")))
+                .andExpect(jsonPath("$.status", is("OK")))
+                .andExpect(jsonPath("$.results[0].projects[0].name", is("차세대 구축")))
+                .andExpect(jsonPath("$.results[0].projects[0].clientIds", is(List.of("C02"))))
+                .andExpect(jsonPath("$.results[0].projects[0].domainIds", is(List.of("D01"))))
+                .andExpect(jsonPath("$.distribution").value(nullValue()))
+                .andExpect(jsonPath("$.names.S001", is("Java")))
+                .andExpect(jsonPath("$.names.C02", is("SK텔레콤")))
+                .andExpect(jsonPath("$.names.D01", is("통신")))
+                .andExpect(jsonPath("$.names.R14", is("데이터 분석가")))
+                .andExpect(jsonPath("$.names.J05", is("Software Development")))
+                .andExpect(jsonPath("$.names.SS10", is("Software Architect")))
+                .andExpect(jsonPath("$.names.P0001", is("SK 개발자 통합 플랫폼 구축")));
+    }
+
+    @Test
+    void skillDistributionAnswersWithBarsAndStandardNames() throws Exception {
+        load("V001", "김개발");
+        load("V002", "이백엔드");
         AI.body = """
                 {"type": "query", "intent": "skill_distribution", "filters": {}, "target": {}, "limit": 20}""";
 
-        ask("기술 분포 보여줘").andExpect(status().isOk())
+        ask("전사 기술 분포 보여줘").andExpect(status().isOk())
                 .andExpect(jsonPath("$.type", is("answer")))
-                .andExpect(jsonPath("$.status", is("PLANNED")))
-                .andExpect(jsonPath("$.message").isNotEmpty())
+                .andExpect(jsonPath("$.status", is("OK")))
                 .andExpect(jsonPath("$.query.intent", is("skill_distribution")))
-                .andExpect(jsonPath("$.results", hasSize(0)))
-                .andExpect(jsonPath("$.compare").value(nullValue()));
+                .andExpect(jsonPath("$.compare").value(nullValue()))
+                .andExpect(jsonPath("$.distribution.totalEmployees", is(2)))
+                .andExpect(jsonPath("$.distribution.skills[0].id", is("S001")))
+                .andExpect(jsonPath("$.distribution.skills[0].name", is("Java")))
+                .andExpect(jsonPath("$.distribution.skills[0].count", is(2)))
+                .andExpect(jsonPath("$.distribution.clients[0].id", is("C02")))
+                .andExpect(jsonPath("$.distribution.clients[0].name", is("SK텔레콤")))
+                .andExpect(jsonPath("$.distribution.domains[0].id", is("D01")))
+                .andExpect(jsonPath("$.distribution.domains[0].name", is("통신")))
+                .andExpect(jsonPath("$.names.S001", is("Java")))
+                .andExpect(jsonPath("$.names.C02", is("SK텔레콤")));
     }
 
     @Test

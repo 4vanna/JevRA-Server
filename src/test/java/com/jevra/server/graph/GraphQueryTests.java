@@ -126,7 +126,9 @@ class GraphQueryTests {
                 {"type": "query", "intent": "employee_detail", "target": {"employeeId": "V001"}}""")
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.results[0].projects[*].projectId", is(List.of("P1001", "P1002"))))
-                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))));
+                .andExpect(jsonPath("$.results[0].projects[*].ongoing", is(List.of(true, false))))
+                .andExpect(jsonPath("$.results[0].projects[0].clientIds", is(List.of("C02"))))
+                .andExpect(jsonPath("$.results[0].projects[0].domainIds", is(List.of("D01"))));
     }
 
     @Test
@@ -181,16 +183,10 @@ class GraphQueryTests {
                 "\"intent\": \"employee_search\", \"filters\": {}, \"target\": {}",
                 "\"intent\": \"similar_experience\", \"filters\": {}, \"target\": {\"similarToProjectId\": \"P0322\"}",
                 "\"intent\": \"project_review\", \"filters\": {\"projectIds\": [\"P1903\"], \"roleIds\": [\"R05\"], \"projectStatus\": \"ended\"}, \"target\": {}",
-                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}")) {
+                "\"intent\": \"available_staff\", \"filters\": {\"skillIds\": [\"S001\"], \"clientIds\": [\"C01\"], \"availability\": {\"from\": \"2027-03\", \"to\": \"2027-03\"}}, \"target\": {}",
+                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
             search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 100}")
                     .andExpect(status().isOk()).andExpect(jsonPath("$.status", is("OK")));
-        }
-        for (String query : List.of(
-                "\"intent\": \"skill_distribution\", \"filters\": {}, \"target\": {}")) {
-            search("{\"type\": \"query\", " + query + ", \"resolved\": [], \"limit\": 20}")
-                    .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.status", is("PLANNED")))
-                    .andExpect(jsonPath("$.results", hasSize(0)));
         }
         // 단기 지원은 로그인한 팀장의 팀원 안에서만 찾는다. 로그인 정보가 없으면 찾지 않는다.
         search("""

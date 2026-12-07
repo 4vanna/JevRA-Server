@@ -225,16 +225,66 @@ class GraphSearchServiceTests {
     }
 
     @Test
-    void tellsThatOtherPurposesArePlanned() {
-        for (String intent : List.of("skill_distribution")) {
-            var response = service.search(request(intent, skills("S001"), Target.EMPTY, null), HR);
+    void aggregatesDistinctEmployeeCountsForSkillDistribution() {
+        var customService = new GraphSearchService(repository, teamMembers, new ProfileAccessScope(teamMembers),
+                ids -> Map.of("S001", "Java", "S002", "Python", "R14", "백엔드개발", "D01", "통신", "C02", "SK텔레콤",
+                        "J05", "SW개발", "SS10", "Java 백엔드"));
+        when(repository.execute(eq(Query.EMPLOYEE_SEARCH), anyMap())).thenReturn(List.of(
+                Map.of("employeeId", "V001"),
+                Map.of("employeeId", "V002")));
+        when(repository.execute(eq(Query.SKILL_DISTRIBUTION), anyMap())).thenReturn(List.of(
+                Map.of(
+                        "employeeId", "V001",
+                        "jobIds", List.of("J05"),
+                        "skillsetIds", List.of("SS10"),
+                        "profileSkills", List.of(Map.of("id", "S001", "name", "java-fallback")),
+                        "participations", List.of(
+                                Map.of("skillIds", List.of("S001", "S002"), "roleIds", List.of("R14"),
+                                        "domainIds", List.of("D01"),
+                                        "clients", List.of(Map.of("id", "C02", "name", "SKT"))),
+                                Map.of("skillIds", List.of("S001"), "roleIds", List.of("R14"),
+                                        "domainIds", List.of("D01"),
+                                        "clients", List.of(Map.of("id", "C02", "name", "SKT"))))),
+                Map.of(
+                        "employeeId", "V002",
+                        "jobIds", List.of("J05"),
+                        "skillsetIds", List.of(),
+                        "profileSkills", List.of(),
+                        "participations", List.of(
+                                Map.of("skillIds", List.of("S001"), "roleIds", List.of(),
+                                        "domainIds", List.of("D01"),
+                                        "clients", List.of(Map.of("id", "C99", "name", "외부고객사")))))));
 
-            assertThat(response.status()).isEqualTo(Status.PLANNED);
-            assertThat(response.message()).isNotBlank();
-            assertThat(response.results()).isEmpty();
-            assertThat(response.graph().nodes()).isEmpty();
-        }
-        verify(repository, never()).execute(any(), anyMap());
+        var response = customService.search(request("skill_distribution", Filters.EMPTY, Target.EMPTY, 1), HR);
+
+        assertThat(response.status()).isEqualTo(Status.OK);
+        assertThat(response.graph().nodes()).isEmpty();
+        assertThat(response.distribution()).containsEntry("totalEmployees", 2);
+        // limit=1 이므로 상위 1개만 담기고, 직원당 1회 중복 제거 + 표준 이름 우선 적용된다.
+        assertThat(response.results()).containsExactly(Map.of("id", "S001", "name", "Java", "count", 2));
+        assertThat(response.distribution().get("skills")).isEqualTo(List.of(Map.of("id", "S001", "name", "Java", "count", 2)));
+        assertThat(response.distribution().get("roles")).isEqualTo(List.of(Map.of("id", "R14", "name", "백엔드개발", "count", 1)));
+        assertThat(response.distribution().get("domains")).isEqualTo(List.of(Map.of("id", "D01", "name", "통신", "count", 2)));
+        assertThat(response.distribution().get("jobs")).isEqualTo(List.of(Map.of("id", "J05", "name", "SW개발", "count", 2)));
+        assertThat(response.distribution().get("skillsets")).isEqualTo(List.of(Map.of("id", "SS10", "name", "Java 백엔드", "count", 1)));
+        // 동률(count=1)이면 ID 오름차순(C02 < C99)으로 정렬되어 limit=1에 C02가 선택된다.
+        assertThat(response.distribution().get("clients")).isEqualTo(List.of(Map.of("id", "C02", "name", "SK텔레콤", "count", 1)));
+    }
+
+    @Test
+    void returnsEmptyOkDistributionWhenNoEmployeesMatch() {
+        var response = service.search(request("skill_distribution", Filters.EMPTY, Target.EMPTY, 20), HR);
+
+        assertThat(response.status()).isEqualTo(Status.OK);
+        assertThat(response.results()).isEmpty();
+        assertThat(response.distribution()).containsEntry("totalEmployees", 0)
+                .containsEntry("skills", List.of())
+                .containsEntry("roles", List.of())
+                .containsEntry("domains", List.of())
+                .containsEntry("clients", List.of())
+                .containsEntry("jobs", List.of())
+                .containsEntry("skillsets", List.of());
+        verify(repository, never()).execute(eq(Query.SKILL_DISTRIBUTION), anyMap());
     }
 
     @Test
