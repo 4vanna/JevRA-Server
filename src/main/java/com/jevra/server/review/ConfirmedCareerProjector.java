@@ -7,8 +7,8 @@ import java.math.BigDecimal;
 import java.sql.Date;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -42,10 +42,15 @@ import tools.jackson.databind.ObjectMapper;
 @Component
 public class ConfirmedCareerProjector {
 
+    private static final ZoneId SEOUL_ZONE = ZoneId.of("Asia/Seoul");
     private static final TypeReference<Map<String, Object>> MAP_TYPE = new TypeReference<>() {};
     private static final Pattern FULL_DATE_PATTERN = Pattern.compile("(\\d{4})[.\\-/](\\d{1,2})[.\\-/](\\d{1,2})");
+    private static final Pattern COMPACT_DATE_PATTERN = Pattern.compile("(?<!\\d)(\\d{4})(\\d{2})(\\d{2})(?!\\d)");
     private static final Pattern YEAR_MONTH_PATTERN = Pattern.compile("(\\d{4})[.\\-/](\\d{1,2})");
+    private static final Pattern COMPACT_YEAR_MONTH_PATTERN = Pattern.compile("(?<!\\d)(\\d{4})(\\d{2})(?!\\d)");
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)");
+    private static final Pattern KOREAN_YEARS_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)\\s*년");
+    private static final Pattern KOREAN_MONTHS_PATTERN = Pattern.compile("(\\d+)\\s*개월");
     private static final DateTimeFormatter YM_FMT = DateTimeFormatter.ofPattern("yyyy-MM");
 
     private final JdbcClient jdbcClient;
@@ -177,15 +182,19 @@ public class ConfirmedCareerProjector {
                 .findFirst()
                 .orElse(null);
 
+        LocalDate today = LocalDate.now(SEOUL_ZONE);
+
         for (SourceRowData row : rows) {
             List<ConfirmedDecision> rowDecisions = decisionsByRow.getOrDefault(row.sourceRowId(), List.of());
             String section = row.section() == null ? "" : row.section().trim().toLowerCase(Locale.ROOT);
+            String subsection = row.subsection() == null ? "" : row.subsection().trim().toLowerCase(Locale.ROOT);
+            String sectionScope = subsection.isEmpty() ? section : section + " " + subsection;
             Map<String, Object> cells = row.cells();
 
             // 2) profile_career
-            if (section.contains("career") || section.equals("profile")) {
-                BigDecimal totalYears = parseDecimal(cells, "total_years", "totalYears", "총경력", "전체경력");
-                BigDecimal tenureYears = parseDecimal(cells, "tenure_years", "tenureYears", "근속연수");
+            if (section.contains("career") || section.equals("profile") || section.equals("프로필") || section.contains("경력")) {
+                BigDecimal totalYears = parseDecimal(cells, "total_years", "totalYears", "총경력", "총 경력", "전체경력", "전체 경력");
+                BigDecimal tenureYears = parseDecimal(cells, "tenure_years", "tenureYears", "근속연수", "근속 연수");
                 if (totalYears != null || tenureYears != null) {
                     upsertProfileCareer(employeeId, totalYears, tenureYears, row.sourceRowId(), fileId);
                 }
@@ -275,10 +284,12 @@ public class ConfirmedCareerProjector {
 
             if (!skillsetDecisions.isEmpty() && rowJobGradeId != null) {
                 int level = parseLevel(cells);
-                Integer careerMonths = parseInteger(cells, "career_months", "careerMonths", "경력개월");
-                LocalDate grantedDate = parseDate(firstText(cells, "granted_date", "grantedDate", "부여일"));
+                Integer careerMonths = parseCareerMonths(cells);
+                LocalDate grantedDate = parseDate(firstText(
+                        cells, "granted_date", "grantedDate", "부여일", "스킬셋 부여일", "스킬셋부여일"
+                ));
                 String description = firstText(cells, "description", "설명");
-                String levelReason = firstText(cells, "level_reason", "levelReason", "레벨사유");
+                String levelReason = firstText(cells, "level_reason", "levelReason", "레벨사유", "레벨 사유");
                 String sourceKind = resolveJobSourceKind(section);
 
                 for (ConfirmedDecision ssDecision : skillsetDecisions.values()) {
@@ -396,7 +407,9 @@ public class ConfirmedCareerProjector {
                 }
                 String membershipId = newId("om");
                 String roleInOrg = firstText(cells, "role_in_org", "roleInOrg", "직책", "역할");
-                boolean isCurrent = period.ongoing() || period.endDate() == null;
+                boolean isCurrent = period.ongoing()
+                        || period.endDate() == null
+                        || (!startDate.isAfter(today) && !period.endDate().isBefore(today));
 
                 jdbcClient.sql("""
                         INSERT INTO organization_membership (
@@ -432,7 +445,7 @@ public class ConfirmedCareerProjector {
             }
 
             // 8) 전처리 상세 전용 테이블 (core_competency / expert_activity / award)
-            if (section.contains("competency")) {
+            if (sectionScope.contains("competency") || sectionScope.contains("핵심역량")) {
                 String sentence = firstText(cells, "sentence", "text", "핵심역량", "내용");
                 if (sentence != null) {
                     jdbcClient.sql("""
@@ -442,7 +455,7 @@ public class ConfirmedCareerProjector {
                             .params(newId("cc"), employeeId, sentence, row.sourceRowId(), fileId)
                             .update();
                 }
-            } else if (section.contains("expert") || section.contains("activity")) {
+            } else if (sectionScope.contains("expert") || sectionScope.contains("activity") || sectionScope.contains("전문가활동")) {
                 String title = firstText(cells, "title", "제목", "활동명");
                 if (title != null) {
                     String scope = normalizeScope(firstText(cells, "scope", "구분"));
@@ -470,7 +483,7 @@ public class ConfirmedCareerProjector {
                             )
                             .update();
                 }
-            } else if (section.contains("award")) {
+            } else if (sectionScope.contains("award") || sectionScope.contains("포상") || sectionScope.contains("수상")) {
                 String title = firstText(cells, "title", "수상명", "제목");
                 if (title != null) {
                     LocalDate awardDate = parseDate(firstText(cells, "award_date", "awardDate", "수상일", "date"));
@@ -728,9 +741,13 @@ public class ConfirmedCareerProjector {
         if (text == null || text.isBlank()) {
             return null;
         }
-        Matcher m = FULL_DATE_PATTERN.matcher(text.trim());
+        String trimmed = text.trim();
+        Matcher m = FULL_DATE_PATTERN.matcher(trimmed);
         if (!m.find()) {
-            return null;
+            m = COMPACT_DATE_PATTERN.matcher(trimmed);
+            if (!m.find()) {
+                return null;
+            }
         }
         try {
             int year = Integer.parseInt(m.group(1));
@@ -749,9 +766,13 @@ public class ConfirmedCareerProjector {
         if (text == null || text.isBlank()) {
             return null;
         }
-        Matcher m = YEAR_MONTH_PATTERN.matcher(text.trim());
+        String trimmed = text.trim();
+        Matcher m = YEAR_MONTH_PATTERN.matcher(trimmed);
         if (!m.find()) {
-            return null;
+            m = COMPACT_YEAR_MONTH_PATTERN.matcher(trimmed);
+            if (!m.find()) {
+                return null;
+            }
         }
         try {
             int year = Integer.parseInt(m.group(1));
@@ -763,18 +784,57 @@ public class ConfirmedCareerProjector {
     }
 
     private static int parseLevel(Map<String, Object> cells) {
-        Integer raw = parseInteger(cells, "level", "레벨", "lv");
+        Integer raw = parseInteger(
+                cells,
+                "level", "레벨", "lv",
+                "스킬셋 수준", "스킬셋수준", "스킬셋레벨", "스킬셋 레벨"
+        );
         if (raw == null) {
             return 1;
         }
         return Math.max(1, Math.min(5, raw));
     }
 
+    private static Integer parseCareerMonths(Map<String, Object> cells) {
+        String raw = firstText(
+                cells,
+                "career_months", "careerMonths", "경력개월",
+                "직무별 경력", "직무별경력", "경력"
+        );
+        if (raw == null) {
+            return null;
+        }
+        Matcher ym = KOREAN_YEARS_PATTERN.matcher(raw);
+        Matcher mm = KOREAN_MONTHS_PATTERN.matcher(raw);
+        boolean hasYears = ym.find();
+        boolean hasMonths = mm.find();
+        if (hasYears || hasMonths) {
+            int total = 0;
+            if (hasYears) {
+                total += (int) Math.round(Double.parseDouble(ym.group(1)) * 12.0);
+            }
+            if (hasMonths) {
+                total += Integer.parseInt(mm.group(1));
+            }
+            return total < 0 ? null : total;
+        }
+        Matcher num = NUMBER_PATTERN.matcher(raw);
+        if (!num.find()) {
+            return null;
+        }
+        try {
+            int value = new BigDecimal(num.group(1)).intValue();
+            return value < 0 ? null : value;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     private static String resolveJobSourceKind(String section) {
-        if (section.contains("profile_job")) {
+        if (section.contains("profile_job") || section.equals("프로필")) {
             return "PROFILE_JOB";
         }
-        if (section.contains("member_job")) {
+        if (section.contains("member_job") || section.contains("보유역량")) {
             return "MEMBER_JOB";
         }
         return "MERGED";

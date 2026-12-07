@@ -55,4 +55,16 @@ public class ProfileGraphSyncController {
     ) {
         return graphSyncService.retryGraphSync(fileId);
     }
+
+    /** AI 재파싱 없이 이미 확정 완료(COMPLETED)된 활성 파일의 RDB 경력 테이블 및 Neo4j를 재투영한다. */
+    @Operation(
+            summary = "확정 경력 재투영 및 Neo4j 재동기화",
+            description = "[HR 전용] AI 재파싱·판정 이력 변경 없이 확정 완료(COMPLETED) 활성 파일의 원문 행과 확정 판정으로 경력 테이블과 Neo4j를 다시 투영합니다."
+    )
+    @PostMapping("/{fileId}/reproject")
+    public GraphSyncStatusResponse reproject(
+            @Parameter(description = "경력 파일 ID") @PathVariable String fileId
+    ) {
+        return graphSyncService.reprojectConfirmedFile(fileId);
+    }
 }

@@ -23,12 +23,27 @@ public record EmployeeHoldersResponse(
         return new EmployeeHoldersResponse(null, skillsetId, items);
     }
 
+    /**
+     * 보유자 한 명.
+     *
+     * <ul>
+     *   <li>조회 범위 안 직원: {@code employeeId}, {@code name}, {@code level}, {@code careerYears},
+     *       (스킬셋 조회 시) {@code careerMonths}, {@code jobGradeId} (null 값은 생략)</li>
+     *   <li>조회 범위 밖 직원(익명): {@code years}(1년 단위 정수 반올림), {@code level}만 포함</li>
+     * </ul>
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Item(
             String employeeId,
+            String name,
             BigDecimal careerYears,
             Integer level,
-            Integer careerMonths
+            Integer careerMonths,
+            String jobGradeId,
+            Integer years
     ) {
+        public static Item anonymous(int years, int level) {
+            return new Item(null, null, null, level, null, null, years);
+        }
     }
 }

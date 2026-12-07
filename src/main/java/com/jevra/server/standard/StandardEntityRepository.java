@@ -93,14 +93,20 @@ public class StandardEntityRepository {
         // 카탈로그 메타 행을 잠가 동시 신규 등록 시 ID 충돌과 버전 경합을 방지한다.
         lockCatalogMeta();
 
-        // API-011 409: 같은 표준명은 다시 등록하지 않는다.
+        // API-011 409: 같은 표준명(LookupKeys.makeKey 기준) 또는 활성 별칭과 겹치면 등록하지 않는다.
         // PROJECT는 ERD상 동명 프로젝트가 정상 데이터라(표준 목록에 같은 이름·연도 25건) 이름으로 막지 않는다.
         // MEMBER_SKILL은 (skill_name, tech_category_id) UNIQUE 제약이 막는다.
-        if (type != StandardEntityType.PROJECT && type != StandardEntityType.MEMBER_SKILL && nameExists(type, name)) {
-            throw StandardEntityException.conflict(
-                    "STANDARD_ENTITY_DUPLICATE",
-                    "이미 등록된 표준 엔티티입니다: " + type.name() + " (" + name + ")"
-            );
+        if (type != StandardEntityType.PROJECT && type != StandardEntityType.MEMBER_SKILL) {
+            findDuplicate(type, name).ifPresent(existing -> {
+                Map<String, Object> props = new LinkedHashMap<>();
+                props.put("existingStandardId", existing.id());
+                props.put("existingName", existing.name());
+                throw StandardEntityException.conflict(
+                        "STANDARD_ENTITY_DUPLICATE",
+                        "이미 등록된 표준 엔티티입니다: " + type.name() + " (" + name + ")",
+                        props
+                );
+            });
         }
 
         String newId = generateNextId(type);
@@ -144,14 +150,36 @@ public class StandardEntityRepository {
                 .single();
     }
 
-    private boolean nameExists(StandardEntityType type, String name) {
-        // 테이블 이름은 enum 고정 상수만 사용한다.
-        Boolean exists = jdbcClient.sql("SELECT EXISTS (SELECT 1 FROM " + type.tableName()
-                        + " WHERE lower(btrim(name)) = lower(btrim(?)))")
-                .param(name)
-                .query(Boolean.class)
-                .single();
-        return Boolean.TRUE.equals(exists);
+    private Optional<DuplicateMatch> findDuplicate(StandardEntityType type, String name) {
+        String targetKey = LookupKeys.makeKey(name);
+        // 테이블 이름은 enum 고정 상수만 사용한다. 대상 마스터가 작아 Java에서 LookupKeys.makeKey로 비교한다.
+        List<DuplicateMatch> rows = jdbcClient.sql("SELECT id, name FROM " + type.tableName() + " ORDER BY id ASC")
+                .query((rs, rowNum) -> new DuplicateMatch(rs.getString("id"), rs.getString("name")))
+                .list();
+        for (DuplicateMatch row : rows) {
+            boolean matches = targetKey.isEmpty()
+                    ? row.name().trim().equalsIgnoreCase(name)
+                    : LookupKeys.makeKey(row.name()).equals(targetKey);
+            if (matches) {
+                return Optional.of(row);
+            }
+        }
+        if (targetKey.isEmpty()) {
+            return Optional.empty();
+        }
+        return jdbcClient.sql("""
+                        SELECT t.id, t.name
+                        FROM entity_alias ea
+                        JOIN %s t ON t.id = ea.standard_id
+                        WHERE ea.entity_type = ?
+                          AND ea.lookup_key = ?
+                          AND ea.is_active = TRUE
+                        ORDER BY t.id ASC
+                        LIMIT 1
+                        """.formatted(type.tableName()))
+                .params(type.name(), targetKey)
+                .query((rs, rowNum) -> new DuplicateMatch(rs.getString("id"), rs.getString("name")))
+                .optional();
     }
 
     private void lockCatalogMeta() {
@@ -310,12 +338,11 @@ public class StandardEntityRepository {
 
             case MEMBER_SKILL -> {
                 String techCategoryId = resolveTechCategoryId(attrs);
-                String skillId = optionalString(attrs, "skillId");
                 jdbcClient.sql("""
-                        INSERT INTO member_skill_catalog (id, skill_name, tech_category_id, skill_id)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO member_skill_catalog (id, skill_name, tech_category_id)
+                        VALUES (?, ?, ?)
                         """)
-                        .params(id, name, techCategoryId, skillId)
+                        .params(id, name, techCategoryId)
                         .update();
             }
         }
@@ -372,7 +399,7 @@ public class StandardEntityRepository {
             case JOB -> "t.id, t.name, t.job_definition";
             case JOB_GRADE -> "t.id, t.name, t.sort_order";
             case SKILLSET -> "t.id, t.name, t.job_id, t.skillset_scope";
-            case MEMBER_SKILL -> "t.id, t.skill_name AS name, t.tech_category_id, tc.category, t.skill_id";
+            case MEMBER_SKILL -> "t.id, t.skill_name AS name, t.tech_category_id, tc.category";
         };
     }
 
@@ -475,7 +502,6 @@ public class StandardEntityRepository {
             case MEMBER_SKILL -> {
                 attrs.put("techCategoryId", rs.getString("tech_category_id"));
                 attrs.put("category", rs.getString("category"));
-                attrs.put("skillId", rs.getString("skill_id"));
             }
         }
         return new StandardEntityItem(type, id, name, Collections.unmodifiableMap(attrs),
@@ -603,5 +629,8 @@ public class StandardEntityRepository {
     }
 
     public record CreatedStandardEntity(StandardEntityItem item, String catalogVersion) {
+    }
+
+    private record DuplicateMatch(String id, String name) {
     }
 }

@@ -29,7 +29,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(StandardEntityException.class)
     public ProblemDetail handleStandardEntity(StandardEntityException e) {
-        return problem(e.getStatus(), e.getCode(), e.getMessage(), Map.of());
+        return problem(e.getStatus(), e.getCode(), e.getMessage(), e.getProperties());
     }
 
     @ExceptionHandler(UserAdminException.class)

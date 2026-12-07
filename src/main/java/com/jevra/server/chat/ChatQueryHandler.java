@@ -107,6 +107,17 @@ public class ChatQueryHandler {
         }
     }
 
+    /** AI answer에 graph가 비어 있을 때 결과 순서(최대 10개)대로 그래프를 채운다. Neo4j 장애 시 빈 그래프로 폴백한다. */
+    GraphData graphOrEmpty(List<Map<String, Object>> results, String conversationId) {
+        try {
+            return search.graph(results);
+        } catch (GraphUnavailableException e) {
+            log.warn("Neo4j is unavailable while building answer graph; returning empty graph: conversationId={}",
+                    conversationId, e);
+            return GraphData.EMPTY;
+        }
+    }
+
     private static ChatException graphUnavailable(GraphUnavailableException e) {
         log.warn("Neo4j is unavailable", e);
         return ChatException.graphUnavailable(e);

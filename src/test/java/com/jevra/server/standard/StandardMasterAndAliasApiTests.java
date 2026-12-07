@@ -223,7 +223,9 @@ class StandardMasterAndAliasApiTests {
                                 { "type": "CLIENT", "name": " %s " }
                                 """.formatted(existingClientName.toLowerCase())))
                 .andExpect(status().isConflict())
-                .andExpect(jsonPath("$.code").value("STANDARD_ENTITY_DUPLICATE"));
+                .andExpect(jsonPath("$.code").value("STANDARD_ENTITY_DUPLICATE"))
+                .andExpect(jsonPath("$.existingStandardId").value("C01"))
+                .andExpect(jsonPath("$.existingName").value(existingClientName));
 
         // 등록된 한글명으로 API-009 검색 가능
         mockMvc.perform(get("/api/v1/standard-entities")
@@ -545,6 +547,135 @@ class StandardMasterAndAliasApiTests {
                 .findFirst()
                 .orElseThrow();
         assertThat(aiKeyRow.get("lookup_key")).isEqualTo("에이아이키" + suffix);
+    }
+
+    @Test
+    void API_011_makeKey_기반_표준명과_활성별칭_중복을_막고_기존표준정보를_반환한다() throws Exception {
+        String hrToken = bearerFor(Role.HR);
+        String tag = UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        String canonicalName = "새봄저축은행" + tag;
+
+        MvcResult created = mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "CLIENT", "name": "%s" }
+                                """.formatted(canonicalName)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String clientId = JsonPath.read(created.getResponse().getContentAsString(), "$.standardId");
+
+        // 띄어쓰기·대소문자·기호만 다른 표준명 → 409 + existingStandardId/existingName
+        for (String variant : List.of(
+                "새봄 저축은행 " + tag.toUpperCase(),
+                "(새봄)-저축은행_" + tag
+        )) {
+            mockMvc.perform(post("/api/v1/standard-entities")
+                            .header(HttpHeaders.AUTHORIZATION, hrToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                    { "type": "CLIENT", "name": "%s" }
+                                    """.formatted(variant)))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("STANDARD_ENTITY_DUPLICATE"))
+                    .andExpect(jsonPath("$.existingStandardId").value(clientId))
+                    .andExpect(jsonPath("$.existingName").value(canonicalName));
+        }
+
+        // 활성 별칭과 겹치면 409 + 대상 표준의 existingStandardId/existingName
+        String decisionId = seedDecision("DEC-DUP-" + tag, "CLIENT", clientId, "HR_CONFIRMED");
+        MvcResult aliasCreated = mockMvc.perform(post("/api/v1/standard-entities/CLIENT/{id}/aliases", clientId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(aliasBodyWithDecision("SB약칭-" + tag, decisionId)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        String aliasId = JsonPath.read(aliasCreated.getResponse().getContentAsString(), "$.aliasId");
+
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "CLIENT", "name": "sb 약칭 %s" }
+                                """.formatted(tag.toUpperCase())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STANDARD_ENTITY_DUPLICATE"))
+                .andExpect(jsonPath("$.existingStandardId").value(clientId))
+                .andExpect(jsonPath("$.existingName").value(canonicalName));
+
+        // 다른 유형(DOMAIN)은 같은 이름이어도 등록 허용
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "DOMAIN", "name": "%s" }
+                                """.formatted(canonicalName)))
+                .andExpect(status().isCreated());
+
+        // 별칭 비활성화 후에는 같은 이름으로 신규 등록 가능
+        mockMvc.perform(delete("/api/v1/aliases/{aliasId}", aliasId)
+                        .header(HttpHeaders.AUTHORIZATION, hrToken))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "CLIENT", "name": "SB약칭 %s" }
+                                """.formatted(tag)))
+                .andExpect(status().isCreated());
+
+        // PROJECT는 동명 등록 허용 유지
+        String projectBody = """
+                {
+                  "type": "PROJECT",
+                  "name": "동명프로젝트-%s",
+                  "attributes": {
+                    "businessType": "구축",
+                    "year": 2026,
+                    "contractStartMonth": "2026-01"
+                  }
+                }
+                """.formatted(tag);
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(projectBody))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(projectBody))
+                .andExpect(status().isCreated());
+
+        // MEMBER_SKILL은 (이름, 기술 분류) 묶음 기준 중복 검사 유지
+        List<String> techCategoryIds = jdbcTemplate.queryForList(
+                "SELECT id FROM tech_category ORDER BY id ASC LIMIT 2",
+                String.class
+        );
+        String msName = "보유기술테스트-" + tag;
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "MEMBER_SKILL", "name": "%s", "attributes": { "techCategoryId": "%s" } }
+                                """.formatted(msName, techCategoryIds.get(0))))
+                .andExpect(status().isCreated());
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "MEMBER_SKILL", "name": "%s", "attributes": { "techCategoryId": "%s" } }
+                                """.formatted(msName, techCategoryIds.get(0))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STANDARD_ENTITY_DUPLICATE"));
+        mockMvc.perform(post("/api/v1/standard-entities")
+                        .header(HttpHeaders.AUTHORIZATION, hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                { "type": "MEMBER_SKILL", "name": "%s", "attributes": { "techCategoryId": "%s" } }
+                                """.formatted(msName, techCategoryIds.get(1))))
+                .andExpect(status().isCreated());
     }
 
     private String seedDecision(String decisionId, String entityType, String standardId, String status) {
