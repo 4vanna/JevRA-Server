@@ -122,7 +122,7 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | `SLACK_HR_REVIEW_CHANNEL_ID` | 빈 값 | HR 검토 대기 알림 채널 ID (`C...`, 봇 `/invite` 필요) |
 | `FRONTEND_BASE_URL` | `http://localhost:5173` | Slack 알림 본문 링크 기준 프론트엔드 URL |
 | `SLACK_PROJECT_END_CRON` | `0 0 9 * * *` | 프로젝트 종료 DM 배치 cron 표현식 (`Asia/Seoul`) |
-| `SLACK_LOOKUP_BY_EMAIL_ENABLED` | `true` | Slack 미연동 사용자 DM 시 `users.lookupByEmail` fallback·캐시 여부 |
+| `SLACK_LOOKUP_BY_EMAIL_ENABLED` | `true` | Slack 미연동 사용자, 또는 봇과 다른 워크스페이스(`auth.test` `team_id` 기준)로 연동된 사용자 DM 시 `users.lookupByEmail` fallback 여부 (미연동 사용자만 결과 캐시) |
 | `CORS_ALLOWED_ORIGINS` | `app://jevra,http://localhost:5173` | API 호출 허용 출처 (쉼표 구분) |
 | `STORAGE_TYPE` | `local` | 경력 MD 원본 저장소 (`local` 또는 `s3`) |
 | `STORAGE_LOCAL_ROOT` | `data/profile-files` | `STORAGE_TYPE=local`일 때 로컬 저장 루트 |
