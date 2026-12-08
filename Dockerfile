@@ -13,7 +13,8 @@ RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar \
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 
-RUN groupadd --system app && useradd --system --gid app --no-create-home --shell /usr/sbin/nologin app
+RUN groupadd --system app && useradd --system --gid app --no-create-home --shell /usr/sbin/nologin app \
+    && mkdir -p /app/data && chown app:app /app/data
 
 COPY --from=builder --chown=app:app /app/extracted/dependencies/ ./
 COPY --from=builder --chown=app:app /app/extracted/spring-boot-loader/ ./

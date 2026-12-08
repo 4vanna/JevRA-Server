@@ -20,6 +20,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.LongSupplier;
 import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,6 +43,7 @@ public class GraphBrowseService {
     private final long overviewCacheTtlNanos;
     private final LongSupplier nanoClock;
     private final Map<OverviewCacheKey, CachedOverview> overviewCache = new ConcurrentHashMap<>();
+    private final AtomicLong overviewCacheGeneration = new AtomicLong();
 
     public GraphBrowseService(GraphSearchRepository repository) {
         this(repository, Duration.ZERO, System::nanoTime);
@@ -64,6 +66,7 @@ public class GraphBrowseService {
 
     /** 경력 확정 그래프 동기화 완료 시 전사 개요 캐시를 비운다. */
     public void evictOverviewCache() {
+        overviewCacheGeneration.incrementAndGet();
         overviewCache.clear();
     }
 
@@ -124,14 +127,19 @@ public class GraphBrowseService {
     }
 
     public GraphOverviewResponse overview(Scope scope, List<GraphNodeType> nodeTypes, boolean includeIsolated) {
-        List<String> types = nodeTypes.stream().map(Enum::name).distinct().sorted().toList();
+        List<String> distinctTypes = nodeTypes.stream().map(Enum::name).distinct().sorted().toList();
+        List<String> types = distinctTypes.size() == GraphNodeType.values().length ? List.of() : distinctTypes;
         boolean cacheable = scope.unrestricted() && overviewCacheTtlNanos > 0;
         OverviewCacheKey cacheKey = cacheable ? new OverviewCacheKey(types, includeIsolated) : null;
+        long generation = cacheable ? overviewCacheGeneration.get() : 0L;
         if (cacheable) {
             long now = nanoClock.getAsLong();
             CachedOverview cached = overviewCache.get(cacheKey);
-            if (cached != null && now - cached.expiresAtNanos() < 0) {
-                return cached.response();
+            if (cached != null) {
+                if (now - cached.expiresAtNanos() < 0) {
+                    return cached.response();
+                }
+                overviewCache.remove(cacheKey, cached);
             }
         }
         List<Map<String, Object>> rows = repository.execute(Query.GRAPH_OVERVIEW, scoped(scope, Map.of(
@@ -156,8 +164,14 @@ public class GraphBrowseService {
         }
         GraphOverviewResponse response = new GraphOverviewResponse(
                 List.copyOf(nodes), Collections.unmodifiableMap(counts));
-        if (cacheable) {
-            overviewCache.put(cacheKey, new CachedOverview(response, nanoClock.getAsLong() + overviewCacheTtlNanos));
+        if (cacheable && overviewCacheGeneration.get() == generation) {
+            long now = nanoClock.getAsLong();
+            overviewCache.entrySet().removeIf(entry -> now - entry.getValue().expiresAtNanos() >= 0);
+            CachedOverview entry = new CachedOverview(response, now + overviewCacheTtlNanos);
+            overviewCache.put(cacheKey, entry);
+            if (overviewCacheGeneration.get() != generation) {
+                overviewCache.remove(cacheKey, entry);
+            }
         }
         return response;
     }

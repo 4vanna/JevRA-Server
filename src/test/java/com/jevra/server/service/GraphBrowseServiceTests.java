@@ -251,6 +251,42 @@ class GraphBrowseServiceTests {
         cachedService.overview(
                 ALL, List.of(com.jevra.server.dto.GraphNodeType.EMPLOYEE, com.jevra.server.dto.GraphNodeType.PROJECT), false);
         verify(repository, times(6)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // 빈 타입 목록과 전체 타입 목록은 같은 캐시 키를 공유
+        var emptyTypes = cachedService.overview(ALL, List.of(), false);
+        var allTypes = cachedService.overview(ALL, List.of(com.jevra.server.dto.GraphNodeType.values()), false);
+        assertThat(allTypes).isSameAs(emptyTypes);
+        verify(repository, times(7)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+    }
+
+    @Test
+    void skipsCachingOverviewWhenEvictedDuringInFlightQuery() {
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        var cachedService = new GraphBrowseService(repository, java.time.Duration.ofSeconds(60), now::get);
+        List<Map<String, Object>> stale = List.of(
+                Map.of("id", "PROJECT:OLD", "type", "PROJECT", "label", "OLD", "degree", 1L));
+        List<Map<String, Object>> fresh = List.of(
+                Map.of("id", "PROJECT:NEW", "type", "PROJECT", "label", "NEW", "degree", 1L));
+
+        when(repository.execute(eq(Query.GRAPH_OVERVIEW), anyMap()))
+                .thenAnswer(inv -> {
+                    // 조회 도중 경력 확정 동기화가 끝나 캐시가 무효화된 상황을 재현
+                    cachedService.evictOverviewCache();
+                    return stale;
+                })
+                .thenReturn(fresh);
+
+        var first = cachedService.overview(ALL, List.of(), false);
+        assertThat(first.nodes()).extracting(com.jevra.server.dto.GraphOverviewResponse.Node::id)
+                .containsExactly("PROJECT:OLD");
+
+        // 구 결과가 캐시에 저장되지 않았으므로 다음 조회는 Neo4j를 다시 읽고 최신 결과를 캐싱한다.
+        var second = cachedService.overview(ALL, List.of(), false);
+        var third = cachedService.overview(ALL, List.of(), false);
+        assertThat(second.nodes()).extracting(com.jevra.server.dto.GraphOverviewResponse.Node::id)
+                .containsExactly("PROJECT:NEW");
+        assertThat(third).isSameAs(second);
+        verify(repository, times(2)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
     }
 
     private void center() {

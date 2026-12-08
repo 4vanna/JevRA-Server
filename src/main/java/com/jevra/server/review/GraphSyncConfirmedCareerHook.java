@@ -78,10 +78,10 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
             Optional<CareerGraph> graphOpt = graphBuilder.buildForEmployee(event.employeeId());
             if (graphOpt.isPresent()) {
                 syncService.sync(graphOpt.get(), LocalDate.now());
-                updateJobGraphSyncStatus(event.latestJobId(), "SYNCED", event.graphTargetRevision(), null);
                 if (graphBrowseServiceProvider != null) {
                     graphBrowseServiceProvider.ifAvailable(GraphBrowseService::evictOverviewCache);
                 }
+                updateJobGraphSyncStatus(event.latestJobId(), "SYNCED", event.graphTargetRevision(), null);
                 log.info("HR 확정 경력 Neo4j 동기화 완료 (fileId={}, employeeId={}, revision={})",
                         event.fileId(), event.employeeId(), event.graphTargetRevision());
                 return;
