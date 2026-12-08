@@ -64,6 +64,7 @@ public class ProfileNormalizationService {
     private final TransactionTemplate transactionTemplate;
     private final ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider;
     private final ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider;
+    private final ObjectProvider<ProfileReviewNotificationHandler> reviewNotificationHandlerProvider;
     private final ExecutorService executor;
 
     public ProfileNormalizationService(
@@ -74,7 +75,19 @@ public class ProfileNormalizationService {
             TransactionTemplate transactionTemplate,
             ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider
     ) {
-        this(repository, storage, aiNormalizeClient, properties, transactionTemplate, resultHandlerProvider, null);
+        this(repository, storage, aiNormalizeClient, properties, transactionTemplate, resultHandlerProvider, null, null);
+    }
+
+    public ProfileNormalizationService(
+            ProfileFileRepository repository,
+            ProfileFileStorage storage,
+            AiNormalizeClient aiNormalizeClient,
+            AiNormalizeProperties properties,
+            TransactionTemplate transactionTemplate,
+            ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider,
+            ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider
+    ) {
+        this(repository, storage, aiNormalizeClient, properties, transactionTemplate, resultHandlerProvider, autoCompletionHandlerProvider, null);
     }
 
     @Autowired
@@ -85,7 +98,8 @@ public class ProfileNormalizationService {
             AiNormalizeProperties properties,
             TransactionTemplate transactionTemplate,
             ObjectProvider<ProfileNormalizationResultHandler> resultHandlerProvider,
-            ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider
+            ObjectProvider<ProfileAutoCompletionHandler> autoCompletionHandlerProvider,
+            ObjectProvider<ProfileReviewNotificationHandler> reviewNotificationHandlerProvider
     ) {
         this.repository = repository;
         this.storage = storage;
@@ -94,6 +108,7 @@ public class ProfileNormalizationService {
         this.transactionTemplate = transactionTemplate;
         this.resultHandlerProvider = resultHandlerProvider;
         this.autoCompletionHandlerProvider = autoCompletionHandlerProvider;
+        this.reviewNotificationHandlerProvider = reviewNotificationHandlerProvider;
         this.executor = createBoundedExecutor(properties.poolSize(), properties.queueCapacity());
     }
 
@@ -342,6 +357,14 @@ public class ProfileNormalizationService {
                     return autoHandler.onAutoCompletedInTx(ctx.fileId()).orElse(null);
                 }
             }
+            if (nextStatus == ProfileFileStatus.REVIEW_REQUIRED && reviewNotificationHandlerProvider != null) {
+                ProfileReviewNotificationHandler notifyHandler = reviewNotificationHandlerProvider.getIfAvailable();
+                if (notifyHandler != null) {
+                    return () -> notifyHandler.onReviewRequiredAfterCommit(
+                            ctx.fileId(), ctx.jobId(), ctx.employeeId(), ctx.version()
+                    );
+                }
+            }
             return null;
         });
 
@@ -349,8 +372,8 @@ public class ProfileNormalizationService {
             try {
                 postCommitHook.run();
             } catch (RuntimeException e) {
-                log.warn("자동확정 경력 후속 훅 실행 실패 — PostgreSQL 확정은 유지됨 (fileId={}, employeeId={}, reason={})",
-                        ctx.fileId(), ctx.employeeId(), e.getMessage());
+                log.warn("정규화 커밋 후 후속 훅 실행 실패 — PostgreSQL 상태는 유지됨 (fileId={}, employeeId={}, status={}, reason={})",
+                        ctx.fileId(), ctx.employeeId(), nextStatus, e.getMessage());
             }
         }
     }
