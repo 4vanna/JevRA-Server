@@ -56,6 +56,18 @@ class HttpSlackMessageClientTests {
     }
 
     @Test
+    void botTeamId는_auth_test를_한번만_호출하고_결과를_캐시한다() {
+        server.expect(requestTo("https://slack.com/api/auth.test"))
+                .andExpect(method(HttpMethod.POST))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer xoxb-test-token"))
+                .andRespond(withSuccess("{\"ok\":true,\"team_id\":\"T01BOT\",\"user_id\":\"UBOT\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.botTeamId()).contains("T01BOT");
+        assertThat(client.botTeamId()).contains("T01BOT");
+        server.verify();
+    }
+
+    @Test
     void lookupUserByEmail은_정상_조회와_users_not_found를_구분한다() {
         server.expect(requestTo("https://slack.com/api/users.lookupByEmail?email=a@sk.com"))
                 .andExpect(method(HttpMethod.GET))

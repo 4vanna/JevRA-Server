@@ -3,6 +3,7 @@ package com.jevra.server.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -354,6 +355,54 @@ class SlackNotificationTests {
         User cachedLeader = userRepository.findById(leaderUser.id()).orElseThrow();
         assertThat(cachedLeader.slackTeamId()).isEqualTo("T09WORKSPACE");
         assertThat(cachedLeader.slackUserId()).isEqualTo(resolvedLeaderSlackId);
+
+        Map<String, Object> empLog = jdbcClient.sql(
+                        "SELECT status, error_message FROM slack_notification_log WHERE dedup_key = ?")
+                .param("PROJECT_END_EMP:" + pId + ":" + empUser.id() + ":" + today)
+                .query()
+                .singleRow();
+        assertThat(empLog.get("status")).isEqualTo("SKIPPED");
+        assertThat(empLog.get("error_message")).isEqualTo("SLACK_USER_NOT_FOUND");
+    }
+
+    @Test
+    void 봇과_다른_워크스페이스로_연동된_사용자는_봇_워크스페이스에서_이메일로_재조회해_DM한다() {
+        LocalDate today = LocalDate.of(2099, 9, 10);
+        when(slackMessageClient.botTeamId()).thenReturn(java.util.Optional.of("T01BOT"));
+
+        String leaderEmpId = createEmployee("윤팀장");
+        String teamId = createTeam("플랫폼팀", leaderEmpId);
+        String otherLeaderSlackId = "UOTHERL" + nextSeq();
+        User leaderUser = createUser(Role.TEAM_LEAD, leaderEmpId, "T99OTHER", otherLeaderSlackId);
+
+        String empId = createEmployee("한사원");
+        String otherEmpSlackId = "UOTHERE" + nextSeq();
+        User empUser = createUser(Role.EMPLOYEE, empId, "T99OTHER", otherEmpSlackId);
+        insertOrgMembership(empId, teamId, true, true);
+
+        String botLeaderSlackId = "UBOTL" + nextSeq();
+        when(slackMessageClient.lookupUserByEmail(leaderUser.email()))
+                .thenReturn(java.util.Optional.of(new SlackUserRef("T01BOT", botLeaderSlackId)));
+        when(slackMessageClient.lookupUserByEmail(empUser.email()))
+                .thenReturn(java.util.Optional.empty());
+        when(slackMessageClient.postDirectMessage(eq(botLeaderSlackId), anyString()))
+                .thenReturn("1700000000.000500");
+
+        String projectId = createProject("멀티 워크스페이스");
+        String pId = insertParticipation(empId, projectId, hrUserId(), today, null, "DIRECT", true);
+
+        BatchResult result = notificationService.runProjectEndNotifications(today);
+        assertThat(result.sent()).isEqualTo(1);
+        assertThat(result.skipped()).isEqualTo(1);
+
+        verify(slackMessageClient, times(1)).postDirectMessage(eq(botLeaderSlackId), anyString());
+        verify(slackMessageClient, never()).postDirectMessage(eq(otherLeaderSlackId), anyString());
+        verify(slackMessageClient, never()).postDirectMessage(eq(otherEmpSlackId), anyString());
+
+        // 로그인용 Slack 연동(다른 워크스페이스)은 덮어쓰지 않는다.
+        User leaderAfter = userRepository.findById(leaderUser.id()).orElseThrow();
+        assertThat(leaderAfter.slackTeamId()).isEqualTo("T99OTHER");
+        assertThat(leaderAfter.slackUserId()).isEqualTo(otherLeaderSlackId);
 
         Map<String, Object> empLog = jdbcClient.sql(
                         "SELECT status, error_message FROM slack_notification_log WHERE dedup_key = ?")

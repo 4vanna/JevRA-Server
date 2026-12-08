@@ -154,6 +154,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
                             EVENT_PROJECT_END_TL,
                             leader.userId(),
                             leader.email(),
+                            leader.slackTeamId(),
                             leader.slackUserId(),
                             ep.employeeId(),
                             false,
@@ -185,6 +186,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
                         EVENT_PROJECT_END_EMP,
                         recipient.userId(),
                         recipient.email(),
+                        recipient.slackTeamId(),
                         recipient.slackUserId(),
                         ep.employeeId(),
                         true,
@@ -207,6 +209,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
             String eventType,
             long recipientUserId,
             String recipientEmail,
+            String cachedSlackTeamId,
             String cachedSlackUserId,
             String employeeId,
             boolean skipIfPendingSubmission,
@@ -222,9 +225,14 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
         }
 
         String slackUserId = blankToNull(cachedSlackUserId);
+        // Slack 로그인으로 연동된 ID가 봇 워크스페이스가 아니면 DM이 실패하므로, 봇 워크스페이스 기준으로 다시 조회한다.
+        boolean linkedToOtherWorkspace = slackUserId != null && !isBotWorkspace(cachedSlackTeamId);
+        if (linkedToOtherWorkspace) {
+            slackUserId = null;
+        }
         if (slackUserId == null) {
             if (!properties.isLookupByEmailEnabled() || blankToNull(recipientEmail) == null) {
-                repository.markSkipped(dedupKey, "SLACK_USER_NOT_LINKED");
+                repository.markSkipped(dedupKey, linkedToOtherWorkspace ? "SLACK_WORKSPACE_MISMATCH" : "SLACK_USER_NOT_LINKED");
                 return Outcome.SKIPPED;
             }
             Optional<SlackUserRef> lookedUp;
@@ -241,7 +249,9 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
             }
             SlackUserRef ref = lookedUp.get();
             slackUserId = ref.userId().trim();
-            cacheSlackIdentitySafely(recipientUserId, ref.teamId(), slackUserId);
+            if (!linkedToOtherWorkspace) {
+                cacheSlackIdentitySafely(recipientUserId, ref.teamId(), slackUserId);
+            }
         }
 
         try {
@@ -252,6 +262,22 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
             log.warn("Slack DM 발송 실패 (dedupKey={}, slackUserId={}): {}", dedupKey, slackUserId, e.getMessage());
             safeMarkFailed(dedupKey, e.getMessage());
             return Outcome.FAILED;
+        }
+    }
+
+    /**
+     * 연동된 Slack 워크스페이스가 봇 워크스페이스와 같은지. 어느 한쪽을 알 수 없으면 기존 동작대로 연동 ID를 그대로 쓴다.
+     */
+    private boolean isBotWorkspace(String slackTeamId) {
+        String teamId = blankToNull(slackTeamId);
+        if (teamId == null) {
+            return true;
+        }
+        try {
+            return slackMessageClient.botTeamId().map(teamId::equals).orElse(true);
+        } catch (RuntimeException e) {
+            log.warn("Slack 봇 워크스페이스 확인 실패, 연동된 Slack ID로 발송을 시도합니다: {}", e.getMessage());
+            return true;
         }
     }
 

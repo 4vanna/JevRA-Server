@@ -16,6 +16,12 @@ public interface SlackMessageClient {
     /** 이메일로 Slack 워크스페이스 사용자를 조회한다. 없으면 {@link Optional#empty()}. */
     Optional<SlackUserRef> lookupUserByEmail(String email);
 
+    /**
+     * 봇 토큰이 설치된 Slack 워크스페이스 ID({@code auth.test}의 {@code team_id}).
+     * 확인할 수 없는 환경(mock 등)이면 {@link Optional#empty()}.
+     */
+    Optional<String> botTeamId();
+
     record SlackUserRef(String teamId, String userId) {
     }
 
