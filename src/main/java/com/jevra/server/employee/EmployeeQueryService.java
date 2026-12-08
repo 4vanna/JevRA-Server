@@ -434,6 +434,18 @@ public class EmployeeQueryService {
             Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> currentSkillsByEmp,
             Map<String, List<EmployeeDetailResponse.ParticipationItem>> participationsByEmp
     ) {
+        return assembleEmployeeDetails(
+                employees, jobSkillsetsByEmp, currentSkillsByEmp, participationsByEmp, null
+        );
+    }
+
+    List<EmployeeDetailResponse> assembleEmployeeDetails(
+            List<EmployeeSummaryRow> employees,
+            Map<String, List<EmployeeDetailResponse.JobSkillsetItem>> jobSkillsetsByEmp,
+            Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> currentSkillsByEmp,
+            Map<String, List<EmployeeDetailResponse.ParticipationItem>> participationsByEmp,
+            Map<String, List<EmployeeDetailResponse.CertificationItem>> preloadedCertsByEmp
+    ) {
         if (employees.isEmpty()) {
             return List.of();
         }
@@ -441,7 +453,9 @@ public class EmployeeQueryService {
         Map<String, List<EmployeeDetailResponse.CoreCompetencyItem>> coreByEmp =
                 loadCoreCompetenciesByEmployee(employeeIds);
         Map<String, List<EmployeeDetailResponse.CertificationItem>> certByEmp =
-                loadCertificationsByEmployee(employeeIds);
+                preloadedCertsByEmp != null
+                        ? preloadedCertsByEmp
+                        : loadCertificationsByEmployee(employeeIds);
         Map<String, List<EmployeeDetailResponse.ExpertActivityItem>> expertByEmp =
                 loadExpertActivitiesByEmployee(employeeIds);
         Map<String, List<EmployeeDetailResponse.AwardItem>> awardByEmp =
