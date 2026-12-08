@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -15,8 +16,18 @@ import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -120,22 +131,31 @@ class AuthApiTests {
     }
 
     @Test
-    void 일반_구성원_역할로_가입하면_토큰과_내정보에_EMPLOYEE_역할이_담긴다() throws Exception {
+    void 일반_구성원_역할로_가입하면_토큰과_내정보에_EMPLOYEE_역할과_자동발급_employeeId가_담긴다() throws Exception {
         String email = uniqueEmail();
-        signup(email, "password123", "EMPLOYEE")
+        MvcResult signupResult = signup(email, "password123", "EMPLOYEE")
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("EMPLOYEE"))
-                .andExpect(jsonPath("$.employeeId").isEmpty());
+                .andReturn();
+        String assignedId = read(signupResult, "$.employeeId");
+        assertThat(assignedId).matches("^V[0-9]{3,}$");
+        assertThat(Long.parseLong(assignedId.substring(1))).isGreaterThanOrEqualTo(201L);
+
+        String displayName = jdbcClient.sql("SELECT display_name FROM employee WHERE id = ?")
+                .param(assignedId)
+                .query(String.class)
+                .single();
+        assertThat(displayName).isEqualTo("테스트");
 
         String accessToken = read(login(email, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
         Jwt jwt = jwtDecoder.decode(accessToken);
         assertThat(jwt.getClaimAsString("role")).isEqualTo("EMPLOYEE");
-        assertThat(jwt.hasClaim("employeeId")).isFalse();
+        assertThat(jwt.getClaimAsString("employeeId")).isEqualTo(assignedId);
 
         mockMvc.perform(get("/api/v1/users/me").header(HttpHeaders.AUTHORIZATION, "Bearer " + accessToken))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.role").value("EMPLOYEE"))
-                .andExpect(jsonPath("$.employeeId").isEmpty());
+                .andExpect(jsonPath("$.employeeId").value(assignedId));
     }
 
     @Test
@@ -147,6 +167,10 @@ class AuthApiTests {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.role").value("EMPLOYEE"))
                 .andExpect(jsonPath("$.employeeId").value(employeeId));
+
+        // 명시적 employeeId 가입은 기존 동작을 유지해 employee 행을 임의로 만들지 않는다.
+        assertThat(jdbcClient.sql("SELECT COUNT(*) FROM employee WHERE id = ?")
+                .param(employeeId).query(Integer.class).single()).isZero();
 
         MvcResult loginResult = login(email, "password123")
                 .andExpect(status().isOk())
@@ -170,13 +194,172 @@ class AuthApiTests {
     }
 
     @Test
-    void employeeId가_비어있으면_null로_저장되고_여러_계정이_가입할수있다() throws Exception {
-        signup(uniqueEmail(), "password123", "PM", "   ")
+    void employeeId가_비어있으면_서로_다른_미사용_사번이_순차_자동발급된다() throws Exception {
+        String first = read(signup(uniqueEmail(), "password123", "PM", "   ")
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.employeeId").isEmpty());
-        signup(uniqueEmail(), "password123", "HR", "")
+                .andReturn(), "$.employeeId");
+        String second = read(signup(uniqueEmail(), "password123", "HR", "")
                 .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.employeeId").isEmpty());
+                .andReturn(), "$.employeeId");
+
+        assertThat(first).matches("^V[0-9]{3,}$");
+        assertThat(second).matches("^V[0-9]{3,}$");
+        long firstSeq = Long.parseLong(first.substring(1));
+        long secondSeq = Long.parseLong(second.substring(1));
+        assertThat(firstSeq).isGreaterThanOrEqualTo(201L);
+        assertThat(secondSeq).isEqualTo(firstSeq + 1L);
+
+        // employee 테이블이나 users 테이블(소프트 삭제 포함)에만 존재하는 사번도 건너뛴다.
+        String empOnlyId = "V" + (secondSeq + 1L);
+        String userOnlyId = "V" + (secondSeq + 2L);
+        jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, '명단전용')")
+                .param(empOnlyId).update();
+        signup(uniqueEmail(), "password123", "EMPLOYEE", userOnlyId)
+                .andExpect(status().isCreated());
+        jdbcClient.sql("UPDATE users SET is_active = FALSE WHERE employee_id = ?")
+                .param(userOnlyId).update();
+
+        // 큰 숫자 사번(17자리 포함)이 직접 가입돼도 자동 발급 번호가 튀거나 막히지 않는다.
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V9999")
+                .andExpect(status().isCreated());
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V99999999999999999")
+                .andExpect(status().isCreated());
+
+        String third = read(signup(uniqueEmail(), "password123", "EMPLOYEE")
+                .andExpect(status().isCreated())
+                .andReturn(), "$.employeeId");
+        String fourth = read(signup(uniqueEmail(), "password123", "EMPLOYEE")
+                .andExpect(status().isCreated())
+                .andReturn(), "$.employeeId");
+        assertThat(third).isEqualTo("V" + (secondSeq + 3L));
+        assertThat(fourth).isEqualTo("V" + (secondSeq + 4L));
+    }
+
+    @Test
+    void 동시_미지정_회원가입에서도_중복_없이_사번과_employee가_생성된다() throws Exception {
+        int threads = 6;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<String>> futures = new ArrayList<>();
+        try {
+            for (int i = 0; i < threads; i++) {
+                String email = uniqueEmail();
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    start.await(5, TimeUnit.SECONDS);
+                    MvcResult res = signup(email, "password123", "EMPLOYEE")
+                            .andExpect(status().isCreated())
+                            .andReturn();
+                    return read(res, "$.employeeId");
+                }));
+            }
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            start.countDown();
+
+            Set<String> issued = new HashSet<>();
+            for (Future<String> f : futures) {
+                String id = f.get(15, TimeUnit.SECONDS);
+                assertThat(id).matches("^V[0-9]{3,}$");
+                issued.add(id);
+            }
+            assertThat(issued).hasSize(threads);
+            Integer empCount = jdbcClient.sql("SELECT COUNT(*) FROM employee WHERE id = ANY(?)")
+                    .param(issued.toArray(String[]::new))
+                    .query(Integer.class)
+                    .single();
+            assertThat(empCount).isEqualTo(threads);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    void employeeId_미지정_가입후_HR_팀배정_팀장지정_경력제출이_정상동작한다() throws Exception {
+        String teamId = "T" + ThreadLocalRandom.current().nextInt(900_000, 999_999);
+        jdbcClient.sql("INSERT INTO team (id, name) VALUES (?, '자동발급테스트팀')")
+                .param(teamId).update();
+        String jobId = jdbcClient.sql("SELECT id FROM job ORDER BY id LIMIT 1")
+                .query(String.class)
+                .single();
+
+        // 1) HR, 팀장 후보, 팀원 모두 employeeId 미지정 회원가입
+        String hrEmail = uniqueEmail();
+        signup(hrEmail, "password123", "HR").andExpect(status().isCreated());
+        String hrToken = read(login(hrEmail, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+
+        String leadEmail = uniqueEmail();
+        MvcResult leadSignup = mockMvc.perform(post("/api/v1/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email": "%s", "password": "password123", "name": "김팀장", "role": "EMPLOYEE"}
+                                """.formatted(leadEmail)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long leadUserId = ((Number) read(leadSignup, "$.id")).longValue();
+        String leadEmpId = read(leadSignup, "$.employeeId");
+
+        String memberEmail = uniqueEmail();
+        MvcResult memberSignup = mockMvc.perform(post("/api/v1/auth/signup")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"email": "%s", "password": "password123", "name": "이팀원", "role": "EMPLOYEE"}
+                                """.formatted(memberEmail)))
+                .andExpect(status().isCreated())
+                .andReturn();
+        long memberUserId = ((Number) read(memberSignup, "$.id")).longValue();
+        String memberEmpId = read(memberSignup, "$.employeeId");
+        assertThat(memberEmpId).isNotEqualTo(leadEmpId);
+
+        // 2) HR이 팀장 지정 및 팀원 팀·직무·직책 지정 (400 USER_EMPLOYEE_NOT_LINKED 없이 성공)
+        mockMvc.perform(patch("/api/v1/admin/users/" + leadUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"role": "TEAM_LEAD", "teamId": "%s", "jobId": "%s", "position": "팀장"}
+                                """.formatted(teamId, jobId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.role").value("TEAM_LEAD"))
+                .andExpect(jsonPath("$.employeeId").value(leadEmpId))
+                .andExpect(jsonPath("$.team.id").value(teamId));
+
+        mockMvc.perform(patch("/api/v1/admin/users/" + memberUserId)
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + hrToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"teamId": "%s", "jobId": "%s", "position": "매니저"}
+                                """.formatted(teamId, jobId)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value(memberEmpId))
+                .andExpect(jsonPath("$.team.id").value(teamId))
+                .andExpect(jsonPath("$.job.id").value(jobId))
+                .andExpect(jsonPath("$.position").value("매니저"));
+
+        // 3) 신규 팀원이 경력 최신 MD 조회·제출 목록 조회·경력 제출 수행
+        String memberToken = read(login(memberEmail, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+        mockMvc.perform(get("/api/v1/profiles/me/latest-markdown")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.source").value("NONE"));
+        mockMvc.perform(get("/api/v1/profile-submissions/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(post("/api/v1/profile-submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + memberToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"markdown": "# JevRA 경력 템플릿\\n\\n신규 가입 팀원 경력"}
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.employeeId").value(memberEmpId));
+
+        // 4) 승격된 팀장이 담당 팀원의 제출 건을 조회 가능
+        String leadToken = read(login(leadEmail, "password123").andExpect(status().isOk()).andReturn(), "$.accessToken");
+        mockMvc.perform(get("/api/v1/team-lead/profile-submissions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + leadToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].employeeId").value(memberEmpId));
     }
 
     @Test
