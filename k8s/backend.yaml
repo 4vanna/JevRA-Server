@@ -81,6 +81,19 @@ spec:
               value: ""
             - name: SLACK_ALLOWED_REDIRECT_URIS
               value: "https://p3-4.skala-ai.com/auth/slack/callback,http://localhost:5173/auth/slack/callback"
+            # Slack Bot 알림 (#167, JEV-240). 포털 slack-secret 생성 전까지 mock 유지.
+            - name: SLACK_NOTIFY_MODE
+              value: "mock"
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: slack-secret
+                  key: SLACK_BOT_TOKEN
+                  optional: true
+            - name: SLACK_HR_REVIEW_CHANNEL_ID
+              value: ""
+            - name: FRONTEND_BASE_URL
+              value: "https://p3-4.skala-ai.com"
             # 경력 파일 원본 저장소. 버킷은 s3-config 의 S3_BUCKET.
             - name: STORAGE_TYPE
               value: s3

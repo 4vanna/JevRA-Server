@@ -117,6 +117,12 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | 빈 값 | Slack App OIDC 자격증명 (K8s `slack-secret`) |
 | `SLACK_ALLOWED_TEAM_ID` | 빈 값 | 허용 Slack 워크스페이스 ID (`T...`, 비우면 모든 워크스페이스 허용) |
 | `SLACK_ALLOWED_REDIRECT_URIS` | `http://localhost:5173/auth/slack/callback` | 허용 OAuth 콜백 URI (쉼표 구분) |
+| `SLACK_NOTIFY_MODE` | `mock` | Slack Bot 알림 모드 (`real` / `mock`) |
+| `SLACK_BOT_TOKEN` | 빈 값 | Slack Bot User OAuth Token (`xoxb-...`, K8s `slack-secret`) |
+| `SLACK_HR_REVIEW_CHANNEL_ID` | 빈 값 | HR 검토 대기 알림 채널 ID (`C...`, 봇 `/invite` 필요) |
+| `FRONTEND_BASE_URL` | `http://localhost:5173` | Slack 알림 본문 링크 기준 프론트엔드 URL |
+| `SLACK_PROJECT_END_CRON` | `0 0 9 * * *` | 프로젝트 종료 DM 배치 cron 표현식 (`Asia/Seoul`) |
+| `SLACK_LOOKUP_BY_EMAIL_ENABLED` | `true` | Slack 미연동 사용자 DM 시 `users.lookupByEmail` fallback·캐시 여부 |
 | `CORS_ALLOWED_ORIGINS` | `app://jevra,http://localhost:5173` | API 호출 허용 출처 (쉼표 구분) |
 | `STORAGE_TYPE` | `local` | 경력 MD 원본 저장소 (`local` 또는 `s3`) |
 | `STORAGE_LOCAL_ROOT` | `data/profile-files` | `STORAGE_TYPE=local`일 때 로컬 저장 루트 |
