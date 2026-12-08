@@ -3,7 +3,12 @@ package com.jevra.server.auth;
 import com.jevra.server.auth.RefreshTokenRepository.StoredRefreshToken;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.SignupRequest;
+import com.jevra.server.auth.dto.SlackConfigResponse;
+import com.jevra.server.auth.dto.SlackLoginRequest;
 import com.jevra.server.auth.dto.TokenResponse;
+import com.jevra.server.auth.slack.SlackIdentity;
+import com.jevra.server.auth.slack.SlackOidcClient;
+import com.jevra.server.auth.slack.SlackOidcProperties;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
 import com.jevra.server.user.dto.UserResponse;
@@ -14,7 +19,9 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
 import javax.sql.DataSource;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -27,12 +34,15 @@ public class AuthService {
 
     private static final String INVALID_LOGIN = "이메일 또는 비밀번호가 올바르지 않습니다.";
     private static final String INVALID_REFRESH = "다시 로그인해 주세요.";
+    private static final String SLACK_CONFLICT = "다른 Slack 계정이 이미 연결되어 있습니다.";
 
     private final UserRepository userRepository;
     private final RefreshTokenRepository refreshTokenRepository;
     private final AccessTokenIssuer accessTokenIssuer;
     private final PasswordEncoder passwordEncoder;
     private final AuthProperties properties;
+    private final SlackOidcProperties slackProperties;
+    private final SlackOidcClient slackOidcClient;
     private final SecureRandom secureRandom = new SecureRandom();
 
     /**
@@ -48,11 +58,25 @@ public class AuthService {
                        PasswordEncoder passwordEncoder,
                        AuthProperties properties,
                        DataSource dataSource) {
+        this(userRepository, refreshTokenRepository, accessTokenIssuer, passwordEncoder, properties, null, null, dataSource);
+    }
+
+    @Autowired
+    public AuthService(UserRepository userRepository,
+                       RefreshTokenRepository refreshTokenRepository,
+                       AccessTokenIssuer accessTokenIssuer,
+                       PasswordEncoder passwordEncoder,
+                       AuthProperties properties,
+                       SlackOidcProperties slackProperties,
+                       SlackOidcClient slackOidcClient,
+                       DataSource dataSource) {
         this.userRepository = userRepository;
         this.refreshTokenRepository = refreshTokenRepository;
         this.accessTokenIssuer = accessTokenIssuer;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
+        this.slackProperties = slackProperties;
+        this.slackOidcClient = slackOidcClient;
         this.tx = new TransactionTemplate(new DataSourceTransactionManager(dataSource));
     }
 
@@ -129,6 +153,85 @@ public class AuthService {
             throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_LOGIN);
         }
         return issueTokens(user);
+    }
+
+    public SlackConfigResponse slackConfig() {
+        if (slackProperties == null || !slackProperties.isConfigured()) {
+            return SlackConfigResponse.disabled();
+        }
+        String teamId = slackProperties.allowedTeamId().isEmpty() ? null : slackProperties.allowedTeamId();
+        return new SlackConfigResponse(true, slackProperties.clientId(), teamId);
+    }
+
+    /**
+     * Slack OIDC 인가 코드를 검증하고, HR이 사전에 등록한 활성 계정에 최초 1회 연동한 뒤 기존 JWT/Refresh 토큰을 발급한다.
+     * 외부 HTTP 호출은 DB 트랜잭션 밖에서 수행한다.
+     */
+    public TokenResponse loginWithSlack(SlackLoginRequest request) {
+        if (slackProperties == null || slackOidcClient == null || !slackProperties.isConfigured()) {
+            throw new AuthException(HttpStatus.SERVICE_UNAVAILABLE, "Slack 로그인이 설정되지 않았습니다.");
+        }
+        String redirectUri = request.redirectUri().trim();
+        if (!slackProperties.isAllowedRedirectUri(redirectUri)) {
+            throw new AuthException(HttpStatus.BAD_REQUEST, "허용되지 않은 Slack redirectUri입니다.");
+        }
+
+        SlackIdentity identity = slackOidcClient.exchangeAndVerify(request.code().trim(), redirectUri, request.nonce());
+        if (!identity.emailVerified()) {
+            throw new AuthException(HttpStatus.UNAUTHORIZED, "이메일 인증이 완료된 Slack 계정이 아닙니다.");
+        }
+        if (!slackProperties.isAllowedTeam(identity.teamId())) {
+            throw new AuthException(HttpStatus.FORBIDDEN, "허용되지 않은 Slack 워크스페이스입니다.");
+        }
+
+        String normalizedEmail = normalize(identity.email());
+        try {
+            return tx.execute(status -> doLoginWithSlack(identity.teamId(), identity.userId(), normalizedEmail));
+        } catch (DuplicateKeyException e) {
+            // 동일 Slack 계정의 동시 최초 로그인 경합: 롤백 후 연결 결과를 재확인한다.
+            return tx.execute(status -> resolveAfterSlackLinkConflict(identity.teamId(), identity.userId(), normalizedEmail));
+        }
+    }
+
+    private TokenResponse doLoginWithSlack(String teamId, String slackUserId, String normalizedEmail) {
+        Optional<User> linked = userRepository.findBySlackIdentity(teamId, slackUserId);
+        if (linked.isPresent()) {
+            User user = linked.get();
+            if (!userRepository.isActive(user.id())) {
+                throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH);
+            }
+            return issueTokens(user);
+        }
+
+        User user = userRepository.findByEmail(normalizedEmail)
+                .orElseThrow(() -> new AuthException(HttpStatus.FORBIDDEN, "HR에 사전 등록되지 않은 계정입니다."));
+        if (!userRepository.isActive(user.id())) {
+            throw new AuthException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH);
+        }
+        if (user.slackUserId() != null) {
+            throw new AuthException(HttpStatus.CONFLICT, SLACK_CONFLICT);
+        }
+
+        int updated = userRepository.linkSlackIdentity(user.id(), teamId, slackUserId);
+        if (updated == 0) {
+            User refreshed = userRepository.findById(user.id())
+                    .filter(found -> userRepository.isActive(found.id()))
+                    .orElseThrow(() -> new AuthException(HttpStatus.UNAUTHORIZED, INVALID_REFRESH));
+            if (teamId.equals(refreshed.slackTeamId()) && slackUserId.equals(refreshed.slackUserId())) {
+                return issueTokens(refreshed);
+            }
+            throw new AuthException(HttpStatus.CONFLICT, SLACK_CONFLICT);
+        }
+        User updatedUser = new User(
+                user.id(), user.email(), user.passwordHash(), user.name(), user.role(), user.employeeId(), teamId, slackUserId);
+        return issueTokens(updatedUser);
+    }
+
+    private TokenResponse resolveAfterSlackLinkConflict(String teamId, String slackUserId, String normalizedEmail) {
+        User linked = userRepository.findBySlackIdentity(teamId, slackUserId)
+                .filter(found -> normalizedEmail.equals(found.email()) && userRepository.isActive(found.id()))
+                .orElseThrow(() -> new AuthException(HttpStatus.CONFLICT, SLACK_CONFLICT));
+        return issueTokens(linked);
     }
 
     private void checkAllowedDomain(String normalizedEmail) {

@@ -2,6 +2,7 @@ package com.jevra.server.config;
 
 import com.jevra.server.auth.AuthProperties;
 import com.jevra.server.auth.EmailAddresses;
+import com.jevra.server.auth.slack.SlackOidcProperties;
 import com.jevra.server.standard.StandardProperties;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
@@ -45,7 +46,7 @@ import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 @Configuration
 // API별 역할 제한(@PreAuthorize)을 사용할 수 있게 한다.
 @EnableMethodSecurity
-@EnableConfigurationProperties({AuthProperties.class, CorsProperties.class, StandardProperties.class})
+@EnableConfigurationProperties({AuthProperties.class, SlackOidcProperties.class, CorsProperties.class, StandardProperties.class})
 public class SecurityConfig {
 
     /** 토큰 없이 호출할 수 있는 경로. /error는 Spring 기본 오류 응답이 401로 바뀌지 않도록 열어 둔다. */
@@ -54,6 +55,8 @@ public class SecurityConfig {
             "/error",
             "/api/v1/auth/signup",
             "/api/v1/auth/login",
+            "/api/v1/auth/slack",
+            "/api/v1/auth/slack/config",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
     };
