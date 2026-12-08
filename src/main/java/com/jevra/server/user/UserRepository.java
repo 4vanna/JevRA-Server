@@ -15,11 +15,13 @@ public class UserRepository {
             rs.getString("password_hash"),
             rs.getString("name"),
             Role.valueOf(rs.getString("role")),
-            rs.getString("employee_id")
+            rs.getString("employee_id"),
+            rs.getString("slack_team_id"),
+            rs.getString("slack_user_id")
     );
 
     private static final String COLUMNS =
-            "id, email, password_hash, name, role, employee_id";
+            "id, email, password_hash, name, role, employee_id, slack_team_id, slack_user_id";
 
     private final JdbcClient jdbcClient;
 
@@ -46,6 +48,24 @@ public class UserRepository {
                 .param(employeeId)
                 .query(ROW_MAPPER)
                 .optional();
+    }
+
+    public Optional<User> findBySlackIdentity(String slackTeamId, String slackUserId) {
+        return jdbcClient.sql("SELECT " + COLUMNS + " FROM users WHERE slack_team_id = ? AND slack_user_id = ?")
+                .params(slackTeamId, slackUserId)
+                .query(ROW_MAPPER)
+                .optional();
+    }
+
+    /** 아직 Slack 계정이 연결되지 않은 활성 사용자에게 최초 1회 Slack 식별자를 저장한다. */
+    public int linkSlackIdentity(long userId, String slackTeamId, String slackUserId) {
+        return jdbcClient.sql("""
+                        UPDATE users
+                        SET slack_team_id = ?, slack_user_id = ?
+                        WHERE id = ? AND is_active = TRUE AND slack_user_id IS NULL
+                        """)
+                .params(slackTeamId, slackUserId, userId)
+                .update();
     }
 
     /** HR이 삭제(소프트 삭제)하지 않은 계정인지. 없는 계정이면 false. */

@@ -113,6 +113,10 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | `AI_SERVER_URL` | `http://localhost:8000` | AI 서버 주소 |
 | `JWT_SECRET` | 없음 (필수) | Access 토큰 서명 키 (32바이트 이상) |
 | `ALLOWED_EMAIL_DOMAINS` | `sk.com` | 회원가입 허용 이메일 도메인 (쉼표 구분) |
+| `SLACK_AUTH_ENABLED` | `false` | Slack OIDC 로그인 활성화 여부 (`POST /api/v1/auth/slack`) |
+| `SLACK_CLIENT_ID` / `SLACK_CLIENT_SECRET` | 빈 값 | Slack App OIDC 자격증명 (K8s `slack-secret`) |
+| `SLACK_ALLOWED_TEAM_ID` | 빈 값 | 허용 Slack 워크스페이스 ID (`T...`, 비우면 모든 워크스페이스 허용) |
+| `SLACK_ALLOWED_REDIRECT_URIS` | `http://localhost:5173/auth/slack/callback` | 허용 OAuth 콜백 URI (쉼표 구분) |
 | `CORS_ALLOWED_ORIGINS` | `app://jevra,http://localhost:5173` | API 호출 허용 출처 (쉼표 구분) |
 | `STORAGE_TYPE` | `local` | 경력 MD 원본 저장소 (`local` 또는 `s3`) |
 | `STORAGE_LOCAL_ROOT` | `data/profile-files` | `STORAGE_TYPE=local`일 때 로컬 저장 루트 |
@@ -325,6 +329,8 @@ docker stop jevra-be-check && docker rm jevra-be-check
 |---|---|---|---|
 | POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role, employeeId?}` (role: PM, HR, TEAM_LEAD, EMPLOYEE) |
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
+| GET | /api/v1/auth/slack/config | 없음 | Slack OIDC 로그인 설정 `{enabled, clientId, teamId}` |
+| POST | /api/v1/auth/slack | 없음 | Slack OIDC 로그인 `{code, redirectUri, nonce?}` (HR 사전 등록 활성 계정 전용) |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
 | GET | /api/v1/users/me | Bearer | 내 정보 (HR이 지정한 현재 팀 `team` 포함) |
@@ -356,6 +362,7 @@ docker stop jevra-be-check && docker rm jevra-be-check
 
 | ID | 메서드 | 경로 | 설명 |
 |---|---|---|---|
+| - | POST | `/api/v1/admin/users` | Slack 로그인 전용 사용자 사전 등록 `{email, name, role, employeeId?, teamId?, jobId?, position?}` (비밀번호 없음, 이메일 도메인 제한 없음, `employeeId` 생략 시 `V201`~ 자동 발급) |
 | API-061 | GET | `/api/v1/admin/users` | 활성 사용자 목록. `q`(이름·이메일·구성원 ID), `role`, `teamId`, `page`(기본 0), `size`(1~100, 기본 20) |
 | API-062 | PATCH | `/api/v1/admin/users/{userId}` | `{role?, teamId?, jobId?, position?}` 부분 수정. 보내지 않은 칸은 그대로, 빈 문자열은 지정 해제 |
 | API-063 | DELETE | `/api/v1/admin/users/{userId}` | 소프트 삭제 + Refresh 토큰 전체 폐기. 이미 삭제됐으면 그대로 204 |
