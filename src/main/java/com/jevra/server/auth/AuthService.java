@@ -77,15 +77,28 @@ public class AuthService {
         if (userRepository.findByEmail(email).isPresent()) {
             throw new AuthException(HttpStatus.CONFLICT, "이미 가입된 이메일입니다.");
         }
-        if (employeeId != null && userRepository.findByEmployeeId(employeeId).isPresent()) {
-            throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
+        String displayName = request.name().trim();
+        // BCrypt 해시 계산 중 advisory lock을 점유하지 않도록 락 획득 전에 인코딩한다.
+        String passwordHash = passwordEncoder.encode(request.password());
+
+        String assignedEmployeeId = employeeId;
+        if (assignedEmployeeId == null) {
+            userRepository.lockEmployeeIdAllocation();
+            assignedEmployeeId = userRepository.allocateAndCreateEmployee(displayName);
+        } else {
+            if (UserRepository.isSequentialEmployeeId(assignedEmployeeId)) {
+                userRepository.lockEmployeeIdAllocation();
+            }
+            if (userRepository.findByEmployeeId(assignedEmployeeId).isPresent()) {
+                throw new AuthException(HttpStatus.CONFLICT, "이미 연결된 구성원 ID입니다.");
+            }
         }
         User user = userRepository.insert(
                 email,
-                passwordEncoder.encode(request.password()),
-                request.name().trim(),
+                passwordHash,
+                displayName,
                 request.role(),
-                employeeId);
+                assignedEmployeeId);
         return UserResponse.from(user);
     }
 
