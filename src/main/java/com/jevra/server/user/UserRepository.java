@@ -73,8 +73,8 @@ public class UserRepository {
                 .optional();
     }
 
-    private static final String AUTO_EMPLOYEE_ID_PATTERN = "^V[0-9]{1,17}$";
-    private static final long AUTO_EMPLOYEE_ID_FLOOR = 200L;
+    private static final String AUTO_EMPLOYEE_ID_PATTERN = "^V[1-9][0-9]{2,}$";
+    private static final long AUTO_EMPLOYEE_ID_START = 201L;
 
     /**
      * 사용자를 저장하고 저장된 행을 다시 읽어 돌려준다.
@@ -102,27 +102,26 @@ public class UserRepository {
     }
 
     /**
-     * {@code employee}·{@code users}(소프트 삭제 포함) 어디에도 없는 다음 {@code V###}(최소 {@code V201}) 사번을 발급하고
-     * {@code employee} 기본 행을 생성한다. 호출자는 같은 트랜잭션 안에서 {@link #lockEmployeeIdAllocation()}을 먼저 호출해야 한다.
+     * {@code V201}부터 시작해 {@code employee}·{@code users}(소프트 삭제 포함) 어디에도 없는 가장 작은
+     * {@code V###} 사번을 발급하고 {@code employee} 기본 행을 생성한다.
+     * 호출자는 같은 트랜잭션 안에서 {@link #lockEmployeeIdAllocation()}을 먼저 호출해야 한다.
      */
     public String allocateAndCreateEmployee(String displayName) {
         Long nextSeq = jdbcClient.sql("""
-                        SELECT GREATEST(
-                            COALESCE((
-                                SELECT MAX(CAST(SUBSTRING(id FROM 2) AS BIGINT))
-                                FROM (
-                                    SELECT id FROM employee WHERE id ~ ?
-                                    UNION ALL
-                                    SELECT employee_id AS id FROM users WHERE employee_id ~ ?
-                                ) used_ids
-                            ), 0),
-                            ?
-                        ) + 1
+                        SELECT s
+                        FROM generate_series(
+                            CAST(? AS BIGINT),
+                            CAST(? AS BIGINT) + (SELECT COUNT(*) FROM employee) + (SELECT COUNT(*) FROM users)
+                        ) AS s
+                        WHERE NOT EXISTS (SELECT 1 FROM employee WHERE id = 'V' || s)
+                          AND NOT EXISTS (SELECT 1 FROM users WHERE employee_id = 'V' || s)
+                        ORDER BY s
+                        LIMIT 1
                         """)
-                .params(AUTO_EMPLOYEE_ID_PATTERN, AUTO_EMPLOYEE_ID_PATTERN, AUTO_EMPLOYEE_ID_FLOOR)
+                .params(AUTO_EMPLOYEE_ID_START, AUTO_EMPLOYEE_ID_START)
                 .query(Long.class)
                 .single();
-        String employeeId = String.format("V%03d", nextSeq);
+        String employeeId = "V" + nextSeq;
         jdbcClient.sql("INSERT INTO employee (id, display_name) VALUES (?, ?)")
                 .params(employeeId, displayName)
                 .update();

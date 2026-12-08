@@ -219,10 +219,20 @@ class AuthApiTests {
         jdbcClient.sql("UPDATE users SET is_active = FALSE WHERE employee_id = ?")
                 .param(userOnlyId).update();
 
+        // 큰 숫자 사번(17자리 포함)이 직접 가입돼도 자동 발급 번호가 튀거나 막히지 않는다.
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V9999")
+                .andExpect(status().isCreated());
+        signup(uniqueEmail(), "password123", "EMPLOYEE", "V99999999999999999")
+                .andExpect(status().isCreated());
+
         String third = read(signup(uniqueEmail(), "password123", "EMPLOYEE")
                 .andExpect(status().isCreated())
                 .andReturn(), "$.employeeId");
+        String fourth = read(signup(uniqueEmail(), "password123", "EMPLOYEE")
+                .andExpect(status().isCreated())
+                .andReturn(), "$.employeeId");
         assertThat(third).isEqualTo("V" + (secondSeq + 3L));
+        assertThat(fourth).isEqualTo("V" + (secondSeq + 4L));
     }
 
     @Test
