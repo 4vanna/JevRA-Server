@@ -299,6 +299,9 @@ class SlackAuthApiTests {
                                 """.formatted(email, empId)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.employeeId").value(empId));
+        // 팀·직무·직책 없이 사번만 지정해도 구성원 행이 생겨야 경력 제출(EMPLOYEE_NOT_FOUND 방지)이 가능하다.
+        assertThat(jdbcClient.sql("SELECT display_name FROM employee WHERE id = ?")
+                .param(empId).query(String.class).optional()).contains("첫째");
 
         mockMvc.perform(post("/api/v1/admin/users")
                         .header(HttpHeaders.AUTHORIZATION, hrBearer)

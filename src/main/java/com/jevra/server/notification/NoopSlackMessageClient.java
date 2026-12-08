@@ -31,6 +31,11 @@ public class NoopSlackMessageClient implements SlackMessageClient {
         return Optional.empty();
     }
 
+    @Override
+    public Optional<String> botTeamId() {
+        return Optional.empty();
+    }
+
     private static String singleLine(String text) {
         return text == null ? "" : text.replace('\n', ' ');
     }

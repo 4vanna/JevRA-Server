@@ -24,6 +24,7 @@ public class HttpSlackMessageClient implements SlackMessageClient {
 
     private final String botToken;
     private final RestClient restClient;
+    private volatile String cachedBotTeamId;
 
     public HttpSlackMessageClient(String botToken, Duration connectTimeout, Duration readTimeout) {
         this.botToken = botToken == null ? "" : botToken.trim();
@@ -109,6 +110,25 @@ public class HttpSlackMessageClient implements SlackMessageClient {
         ));
     }
 
+    /** {@code auth.test}로 봇 워크스페이스 ID를 조회하고, 성공하면 프로세스 수명 동안 캐시한다. */
+    @Override
+    public Optional<String> botTeamId() {
+        String cached = cachedBotTeamId;
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        requireBotToken();
+        AuthTestResponse response = postJson("/auth.test", Map.of(), AuthTestResponse.class, "auth.test");
+        if (response == null || !response.ok()) {
+            throw new SlackApiException("Slack auth.test 실패: " + errorOf(response == null ? null : response.error()));
+        }
+        String teamId = trimToNull(response.teamId());
+        if (teamId != null) {
+            cachedBotTeamId = teamId;
+        }
+        return Optional.ofNullable(teamId);
+    }
+
     private <T> T postJson(String path, Map<String, Object> body, Class<T> responseType, String apiName) {
         try {
             return restClient.post()
@@ -151,6 +171,9 @@ public class HttpSlackMessageClient implements SlackMessageClient {
     private record OpenConversationResponse(boolean ok, Channel channel, String error) {
         private record Channel(String id) {
         }
+    }
+
+    private record AuthTestResponse(boolean ok, @JsonProperty("team_id") String teamId, String error) {
     }
 
     private record LookupByEmailResponse(boolean ok, SlackUser user, String error) {

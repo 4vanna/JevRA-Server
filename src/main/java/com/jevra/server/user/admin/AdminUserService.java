@@ -86,9 +86,8 @@ public class AdminUserService {
                 }
 
                 User created = userRepository.insert(email, null, displayName, request.role(), assignedEmployeeId);
-                if (teamId != null || jobId != null || position != null) {
-                    repository.ensureEmployee(assignedEmployeeId, displayName);
-                }
+                // users.employee_id에는 FK가 없으므로, HR이 지정한 사번도 구성원 행을 보장해야 경력 제출이 가능하다.
+                repository.ensureEmployee(assignedEmployeeId, displayName);
                 if (teamId != null) {
                     repository.moveTeam(assignedEmployeeId, teamId);
                     if (request.role() == Role.TEAM_LEAD) {
