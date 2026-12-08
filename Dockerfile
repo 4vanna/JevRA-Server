@@ -6,12 +6,20 @@ COPY gradle gradle
 RUN chmod +x gradlew
 
 COPY src src
-RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar
+RUN --mount=type=cache,target=/root/.gradle ./gradlew --no-daemon bootJar \
+    && cp build/libs/*.jar app.jar \
+    && java -Djarmode=tools -jar app.jar extract --layers --destination extracted
 
 FROM eclipse-temurin:17-jre
 WORKDIR /app
 
-COPY --from=builder /app/build/libs/*.jar app.jar
+RUN groupadd --system app && useradd --system --gid app --no-create-home --shell /usr/sbin/nologin app
 
+COPY --from=builder --chown=app:app /app/extracted/dependencies/ ./
+COPY --from=builder --chown=app:app /app/extracted/spring-boot-loader/ ./
+COPY --from=builder --chown=app:app /app/extracted/snapshot-dependencies/ ./
+COPY --from=builder --chown=app:app /app/extracted/application/ ./
+
+USER app
 EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]

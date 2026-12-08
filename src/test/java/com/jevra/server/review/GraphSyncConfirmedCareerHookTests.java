@@ -32,8 +32,16 @@ class GraphSyncConfirmedCareerHookTests {
         );
         ConfirmedCareerGraphBuilder builder = mock(ConfirmedCareerGraphBuilder.class);
         GraphSyncService syncService = mock(GraphSyncService.class);
+        com.jevra.server.service.GraphBrowseService browseService = mock(com.jevra.server.service.GraphBrowseService.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<GraphSyncService> provider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<com.jevra.server.service.GraphBrowseService> browseProvider = mock(ObjectProvider.class);
+        org.mockito.Mockito.doAnswer(inv -> {
+            inv.<java.util.function.Consumer<com.jevra.server.service.GraphBrowseService>>getArgument(0)
+                    .accept(browseService);
+            return null;
+        }).when(browseProvider).ifAvailable(any());
         JdbcClient jdbcClient = mockJdbcClientForUpdate();
 
         CareerGraph graph = new CareerGraph(
@@ -44,11 +52,13 @@ class GraphSyncConfirmedCareerHookTests {
         when(provider.getIfAvailable()).thenReturn(syncService);
         when(builder.buildForEmployee("EMP-1")).thenReturn(Optional.of(graph));
 
-        GraphSyncConfirmedCareerHook hook = new GraphSyncConfirmedCareerHook(props, builder, provider, jdbcClient);
+        GraphSyncConfirmedCareerHook hook = new GraphSyncConfirmedCareerHook(
+                props, builder, provider, jdbcClient, browseProvider);
         hook.onCareerConfirmed(new ConfirmedCareerHook.ConfirmedCareerEvent("file-1", "EMP-1", "job-1", 2));
 
         verify(builder).buildForEmployee("EMP-1");
         verify(syncService).sync(eq(graph), any(LocalDate.class));
+        verify(browseService).evictOverviewCache();
         JdbcClient.StatementSpec stmt = jdbcClient.sql("");
         verify(stmt).params("RUNNING", null, "job-1");
         verify(stmt).params("SYNCED", 2, "job-1");
@@ -64,6 +74,8 @@ class GraphSyncConfirmedCareerHookTests {
         GraphSyncService syncService = mock(GraphSyncService.class);
         @SuppressWarnings("unchecked")
         ObjectProvider<GraphSyncService> provider = mock(ObjectProvider.class);
+        @SuppressWarnings("unchecked")
+        ObjectProvider<com.jevra.server.service.GraphBrowseService> browseProvider = mock(ObjectProvider.class);
         JdbcClient jdbcClient = mockJdbcClientForUpdate();
 
         CareerGraph graph = new CareerGraph(
@@ -75,12 +87,14 @@ class GraphSyncConfirmedCareerHookTests {
         when(builder.buildForEmployee("EMP-2")).thenReturn(Optional.of(graph));
         doThrow(new RuntimeException("Neo4j down")).when(syncService).sync(eq(graph), any(LocalDate.class));
 
-        GraphSyncConfirmedCareerHook hook = new GraphSyncConfirmedCareerHook(props, builder, provider, jdbcClient);
+        GraphSyncConfirmedCareerHook hook = new GraphSyncConfirmedCareerHook(
+                props, builder, provider, jdbcClient, browseProvider);
 
         assertThatCode(() -> hook.onCareerConfirmed(
                 new ConfirmedCareerHook.ConfirmedCareerEvent("file-2", "EMP-2", "job-2", 1)))
                 .doesNotThrowAnyException();
         verify(syncService).sync(eq(graph), any(LocalDate.class));
+        verify(browseProvider, never()).ifAvailable(any());
         JdbcClient.StatementSpec stmt = jdbcClient.sql("");
         verify(stmt).params("RUNNING", null, "job-2");
         verify(stmt).params("FAILED", "Neo4j down", "job-2");

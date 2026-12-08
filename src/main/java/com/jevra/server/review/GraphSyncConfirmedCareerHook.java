@@ -2,11 +2,13 @@ package com.jevra.server.review;
 
 import com.jevra.server.graph.CareerGraph;
 import com.jevra.server.graph.GraphSyncService;
+import com.jevra.server.service.GraphBrowseService;
 import java.time.LocalDate;
 import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 
@@ -32,6 +34,7 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
     private final ConfirmedCareerGraphBuilder graphBuilder;
     private final ObjectProvider<GraphSyncService> graphSyncServiceProvider;
     private final JdbcClient jdbcClient;
+    private final ObjectProvider<GraphBrowseService> graphBrowseServiceProvider;
 
     public GraphSyncConfirmedCareerHook(
             ReviewProperties properties,
@@ -39,10 +42,22 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
             ObjectProvider<GraphSyncService> graphSyncServiceProvider,
             JdbcClient jdbcClient
     ) {
+        this(properties, graphBuilder, graphSyncServiceProvider, jdbcClient, null);
+    }
+
+    @Autowired
+    public GraphSyncConfirmedCareerHook(
+            ReviewProperties properties,
+            ConfirmedCareerGraphBuilder graphBuilder,
+            ObjectProvider<GraphSyncService> graphSyncServiceProvider,
+            JdbcClient jdbcClient,
+            ObjectProvider<GraphBrowseService> graphBrowseServiceProvider
+    ) {
         this.properties = properties;
         this.graphBuilder = graphBuilder;
         this.graphSyncServiceProvider = graphSyncServiceProvider;
         this.jdbcClient = jdbcClient;
+        this.graphBrowseServiceProvider = graphBrowseServiceProvider;
     }
 
     @Override
@@ -64,6 +79,9 @@ public class GraphSyncConfirmedCareerHook implements ConfirmedCareerHook {
             if (graphOpt.isPresent()) {
                 syncService.sync(graphOpt.get(), LocalDate.now());
                 updateJobGraphSyncStatus(event.latestJobId(), "SYNCED", event.graphTargetRevision(), null);
+                if (graphBrowseServiceProvider != null) {
+                    graphBrowseServiceProvider.ifAvailable(GraphBrowseService::evictOverviewCache);
+                }
                 log.info("HR 확정 경력 Neo4j 동기화 완료 (fileId={}, employeeId={}, revision={})",
                         event.fileId(), event.employeeId(), event.graphTargetRevision());
                 return;
