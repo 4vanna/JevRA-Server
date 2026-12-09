@@ -43,7 +43,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
     private static final String TARGET_CHANNEL = "CHANNEL";
     private static final String TARGET_USER_DM = "USER_DM";
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
-    /** 클라이언트는 해시 라우터(createHashRouter)라서 화면 경로를 {@code /#} 뒤에 붙여야 한다. */
+    /** 클라이언트 해시 라우터 경로. 버튼은 서버 중계 페이지 {@code /open{path}}가 {@code jevra://open{path}}로 앱을 연다. */
     static final String HR_REVIEW_PATH = "/hr/review";
     static final String TEAM_LEAD_REVIEW_PATH = "/manager/review";
     static final String CAREER_UPLOAD_PATH = "/career/upload";
@@ -353,7 +353,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
     }
 
     private String screenUrl(String path) {
-        return properties.frontendBaseUrl() + "/#" + path;
+        return properties.frontendBaseUrl() + "/open" + path;
     }
 
     @PreDestroy

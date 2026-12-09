@@ -59,6 +59,9 @@ public class SecurityConfig {
             "/api/v1/auth/slack/config",
             "/api/v1/auth/refresh",
             "/api/v1/auth/logout",
+            // 브라우저가 여는 앱 딥링크 중계 페이지 (AppLinkController)
+            "/auth/slack/callback",
+            "/open/**",
     };
 
     private static final String[] SWAGGER_PATHS = {
