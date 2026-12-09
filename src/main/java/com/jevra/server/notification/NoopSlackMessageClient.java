@@ -14,14 +14,14 @@ public class NoopSlackMessageClient implements SlackMessageClient {
     private static final Logger log = LoggerFactory.getLogger(NoopSlackMessageClient.class);
 
     @Override
-    public String postChannelMessage(String channelId, String text) {
-        log.info("[MOCK] Slack 채널 메시지 (channel={}): {}", channelId, singleLine(text));
+    public String postChannelMessage(String channelId, SlackMessage message) {
+        log.info("[MOCK] Slack 채널 메시지 (channel={}): {}", channelId, singleLine(message.fallbackText()));
         return "mock-" + System.currentTimeMillis();
     }
 
     @Override
-    public String postDirectMessage(String slackUserId, String text) {
-        log.info("[MOCK] Slack DM 메시지 (user={}): {}", slackUserId, singleLine(text));
+    public String postDirectMessage(String slackUserId, SlackMessage message) {
+        log.info("[MOCK] Slack DM 메시지 (user={}): {}", slackUserId, singleLine(message.fallbackText()));
         return "mock-" + System.currentTimeMillis();
     }
 

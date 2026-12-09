@@ -3,12 +3,14 @@ package com.jevra.server.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 import com.jevra.server.notification.SlackMessageClient.SlackApiException;
 import com.jevra.server.notification.SlackMessageClient.SlackUserRef;
+import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,6 +21,13 @@ import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
 class HttpSlackMessageClientTests {
+
+    private static final SlackMessage MESSAGE = new SlackMessage(
+            "[JevRA] 제목",
+            List.of("프로젝트: A&B <신규>"),
+            "JevRA에서 열기",
+            "https://jevra.example/#/career/upload"
+    );
 
     private MockRestServiceServer server;
     private HttpSlackMessageClient client;
@@ -38,9 +47,18 @@ class HttpSlackMessageClientTests {
                 .andRespond(withSuccess("{\"ok\":true,\"channel\":{\"id\":\"D12345\"}}", MediaType.APPLICATION_JSON));
         server.expect(requestTo("https://slack.com/api/chat.postMessage"))
                 .andExpect(method(HttpMethod.POST))
+                .andExpect(jsonPath("$.channel").value("D12345"))
+                .andExpect(jsonPath("$.text").value("[JevRA] 제목\n- 프로젝트: A&B <신규>\n- JevRA에서 열기: https://jevra.example/#/career/upload"))
+                .andExpect(jsonPath("$.blocks[0].type").value("section"))
+                .andExpect(jsonPath("$.blocks[0].text.type").value("mrkdwn"))
+                .andExpect(jsonPath("$.blocks[0].text.text").value("*[JevRA] 제목*\n• 프로젝트: A&amp;B &lt;신규&gt;"))
+                .andExpect(jsonPath("$.blocks[1].type").value("actions"))
+                .andExpect(jsonPath("$.blocks[1].elements[0].type").value("button"))
+                .andExpect(jsonPath("$.blocks[1].elements[0].text.text").value("JevRA에서 열기"))
+                .andExpect(jsonPath("$.blocks[1].elements[0].url").value("https://jevra.example/#/career/upload"))
                 .andRespond(withSuccess("{\"ok\":true,\"ts\":\"1700000000.123456\"}", MediaType.APPLICATION_JSON));
 
-        String ts = client.postDirectMessage("U12345", "hello");
+        String ts = client.postDirectMessage("U12345", MESSAGE);
         assertThat(ts).isEqualTo("1700000000.123456");
         server.verify();
     }
@@ -50,7 +68,7 @@ class HttpSlackMessageClientTests {
         server.expect(requestTo("https://slack.com/api/chat.postMessage"))
                 .andRespond(withSuccess("{\"ok\":false,\"error\":\"not_in_channel\"}", MediaType.APPLICATION_JSON));
 
-        assertThatThrownBy(() -> client.postChannelMessage("C01", "hello"))
+        assertThatThrownBy(() -> client.postChannelMessage("C01", MESSAGE))
                 .isInstanceOf(SlackApiException.class)
                 .hasMessageContaining("not_in_channel");
     }
