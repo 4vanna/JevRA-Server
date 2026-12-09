@@ -120,7 +120,7 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | `SLACK_NOTIFY_MODE` | `mock` | Slack Bot 알림 모드 (`real` / `mock`) |
 | `SLACK_BOT_TOKEN` | 빈 값 | Slack Bot User OAuth Token (`xoxb-...`, K8s `slack-secret`) |
 | `SLACK_HR_REVIEW_CHANNEL_ID` | 빈 값 | HR 검토 대기 알림 채널 ID (`C...`, 봇 `/invite` 필요) |
-| `FRONTEND_BASE_URL` | `http://localhost:5173` | Slack 알림 본문 링크 기준 프론트엔드 URL |
+| `FRONTEND_BASE_URL` | `http://localhost:5173` | Slack 알림 버튼이 여는 프론트엔드 URL (해시 라우터 기준 `{URL}/#/hr/review`, `/#/manager/review`, `/#/career/upload`) |
 | `SLACK_PROJECT_END_CRON` | `0 0 9 * * *` | 프로젝트 종료 DM 배치 cron 표현식 (`Asia/Seoul`) |
 | `SLACK_LOOKUP_BY_EMAIL_ENABLED` | `true` | Slack 미연동 사용자, 또는 봇과 다른 워크스페이스(`auth.test` `team_id` 기준)로 연동된 사용자 DM 시 `users.lookupByEmail` fallback 여부 (미연동 사용자만 결과 캐시) |
 | `CORS_ALLOWED_ORIGINS` | `app://jevra,http://localhost:5173` | API 호출 허용 출처 (쉼표 구분) |

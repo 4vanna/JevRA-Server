@@ -1,6 +1,7 @@
 package com.jevra.server.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
@@ -100,7 +101,7 @@ class SlackNotificationTests {
 
     @Test
     void REVIEW_REQUIRED_전환시_HR_채널_알림을_1회_발송하고_COMPLETED는_보내지_않는다() throws Exception {
-        when(slackMessageClient.postChannelMessage(eq(HR_CHANNEL), anyString()))
+        when(slackMessageClient.postChannelMessage(eq(HR_CHANNEL), any(SlackMessage.class)))
                 .thenReturn("1700000000.000100");
 
         String empId = createEmployee("홍길동");
@@ -115,20 +116,23 @@ class SlackNotificationTests {
         String dedupKey = "HR_REVIEW:" + reviewUpload.fileId() + ":" + reviewUpload.latestJobId();
         awaitNotificationStatus(dedupKey, "SENT");
 
-        ArgumentCaptor<String> textCaptor = ArgumentCaptor.forClass(String.class);
-        verify(slackMessageClient, times(1)).postChannelMessage(eq(HR_CHANNEL), textCaptor.capture());
-        String sentText = textCaptor.getValue();
-        assertThat(sentText)
+        ArgumentCaptor<SlackMessage> messageCaptor = ArgumentCaptor.forClass(SlackMessage.class);
+        verify(slackMessageClient, times(1)).postChannelMessage(eq(HR_CHANNEL), messageCaptor.capture());
+        SlackMessage sent = messageCaptor.getValue();
+        assertThat(sent.fallbackText())
                 .contains("홍길동")
                 .contains(empId)
                 .contains(reviewUpload.fileId())
-                .contains("https://p3-4.skala-ai.com/hr/review");
+                .contains("https://p3-4.skala-ai.com/#/hr/review");
+        // 해시 라우터 주소로 HR 검토 화면을 여는 버튼
+        assertThat(sent.buttonLabel()).isEqualTo("JevRA에서 검토하기");
+        assertThat(sent.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/hr/review");
 
         // 동일 dedup_key 재호출 시 중복 발송 없음
         notificationService.notifyHrReviewRequired(
                 reviewUpload.fileId(), reviewUpload.latestJobId(), empId, reviewUpload.version()
         );
-        verify(slackMessageClient, times(1)).postChannelMessage(eq(HR_CHANNEL), anyString());
+        verify(slackMessageClient, times(1)).postChannelMessage(eq(HR_CHANNEL), any(SlackMessage.class));
 
         // COMPLETED 전환 시 추가 알림 없음
         reset(slackMessageClient);
@@ -181,7 +185,7 @@ class SlackNotificationTests {
 
     @Test
     void HR_알림_발송_예외가_나도_정규화_DB_상태는_유지되고_FAILED로_기록된다() throws Exception {
-        when(slackMessageClient.postChannelMessage(eq(HR_CHANNEL), anyString()))
+        when(slackMessageClient.postChannelMessage(eq(HR_CHANNEL), any(SlackMessage.class)))
                 .thenThrow(new SlackApiException("Slack chat.postMessage 실패: channel_not_found"));
 
         String empId = createEmployee("예외테스터");
@@ -213,7 +217,7 @@ class SlackNotificationTests {
 
     @Test
     void 프로젝트_종료_배치_Dday와_월단위_익월1일_발송_및_재실행_중복방지() {
-        when(slackMessageClient.postDirectMessage(anyString(), anyString())).thenReturn("1700000000.000200");
+        when(slackMessageClient.postDirectMessage(anyString(), any(SlackMessage.class))).thenReturn("1700000000.000200");
 
         LocalDate firstOfJune = LocalDate.of(2099, 6, 1);
 
@@ -253,15 +257,22 @@ class SlackNotificationTests {
         assertThat(firstRun.skipped()).isZero();
         assertThat(firstRun.failed()).isZero();
 
-        ArgumentCaptor<String> leaderTexts = ArgumentCaptor.forClass(String.class);
-        verify(slackMessageClient, times(2)).postDirectMessage(eq(leaderUser.slackUserId()), leaderTexts.capture());
-        assertThat(leaderTexts.getAllValues())
+        ArgumentCaptor<SlackMessage> leaderMessages = ArgumentCaptor.forClass(SlackMessage.class);
+        verify(slackMessageClient, times(2)).postDirectMessage(eq(leaderUser.slackUserId()), leaderMessages.capture());
+        assertThat(leaderMessages.getAllValues())
+                .allSatisfy(m -> assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/manager/review"));
+        assertThat(leaderMessages.getAllValues().stream().map(SlackMessage::fallbackText).toList())
                 .anySatisfy(t -> assertThat(t).contains("차세대 플랫폼 구축").contains("2099-06-01").contains("클라우드팀"))
                 .anySatisfy(t -> assertThat(t).contains("레거시 고도화").contains("2099-05월 종료 예정(정확한 일자 확인 필요)"));
 
-        ArgumentCaptor<String> empTexts = ArgumentCaptor.forClass(String.class);
-        verify(slackMessageClient, times(2)).postDirectMessage(eq(empUser.slackUserId()), empTexts.capture());
-        assertThat(empTexts.getAllValues())
+        ArgumentCaptor<SlackMessage> empMessages = ArgumentCaptor.forClass(SlackMessage.class);
+        verify(slackMessageClient, times(2)).postDirectMessage(eq(empUser.slackUserId()), empMessages.capture());
+        assertThat(empMessages.getAllValues())
+                .allSatisfy(m -> {
+                    assertThat(m.buttonLabel()).isEqualTo("JevRA에서 경력 제출하기");
+                    assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/career/upload");
+                });
+        assertThat(empMessages.getAllValues().stream().map(SlackMessage::fallbackText).toList())
                 .anySatisfy(t -> assertThat(t).contains("차세대 플랫폼 구축").contains("2099-06-01"))
                 .anySatisfy(t -> assertThat(t).contains("레거시 고도화").contains("2099-05월 종료 예정(정확한 일자 확인 필요)"));
 
@@ -269,7 +280,7 @@ class SlackNotificationTests {
         BatchResult secondRun = notificationService.runProjectEndNotifications(firstOfJune);
         assertThat(secondRun.sent()).isZero();
         assertThat(secondRun.deduplicated()).isEqualTo(4);
-        verify(slackMessageClient, times(4)).postDirectMessage(anyString(), anyString());
+        verify(slackMessageClient, times(4)).postDirectMessage(anyString(), any(SlackMessage.class));
 
         List<String> keys = jdbcClient.sql(
                         "SELECT dedup_key FROM slack_notification_log WHERE employee_id = ? ORDER BY dedup_key")
@@ -286,7 +297,7 @@ class SlackNotificationTests {
 
     @Test
     void SUBMITTED_제출_대기중이면_사원_DM은_SKIP되고_팀장_DM만_발송된다() {
-        when(slackMessageClient.postDirectMessage(anyString(), anyString())).thenReturn("1700000000.000300");
+        when(slackMessageClient.postDirectMessage(anyString(), any(SlackMessage.class))).thenReturn("1700000000.000300");
 
         LocalDate today = LocalDate.of(2099, 7, 15);
         String leaderEmpId = createEmployee("박팀장");
@@ -311,7 +322,7 @@ class SlackNotificationTests {
         assertThat(result.sent()).isEqualTo(1);
         assertThat(result.skipped()).isEqualTo(1);
 
-        verify(slackMessageClient, times(1)).postDirectMessage(eq(leaderUser.slackUserId()), anyString());
+        verify(slackMessageClient, times(1)).postDirectMessage(eq(leaderUser.slackUserId()), any(SlackMessage.class));
 
         Map<String, Object> empLog = jdbcClient.sql(
                         "SELECT status, error_message FROM slack_notification_log WHERE dedup_key = ?")
@@ -339,7 +350,7 @@ class SlackNotificationTests {
                 .thenReturn(java.util.Optional.of(new SlackUserRef("T09WORKSPACE", resolvedLeaderSlackId)));
         when(slackMessageClient.lookupUserByEmail(empUser.email()))
                 .thenReturn(java.util.Optional.empty());
-        when(slackMessageClient.postDirectMessage(eq(resolvedLeaderSlackId), anyString()))
+        when(slackMessageClient.postDirectMessage(eq(resolvedLeaderSlackId), any(SlackMessage.class)))
                 .thenReturn("1700000000.000400");
 
         String projectId = createProject("제로트러스트 구축");
@@ -349,7 +360,7 @@ class SlackNotificationTests {
         assertThat(result.sent()).isEqualTo(1);
         assertThat(result.skipped()).isEqualTo(1);
 
-        verify(slackMessageClient, times(1)).postDirectMessage(eq(resolvedLeaderSlackId), anyString());
+        verify(slackMessageClient, times(1)).postDirectMessage(eq(resolvedLeaderSlackId), any(SlackMessage.class));
 
         // 팀장 users 행에 (slack_team_id, slack_user_id) 캐시 저장 확인
         User cachedLeader = userRepository.findById(leaderUser.id()).orElseThrow();
@@ -385,7 +396,7 @@ class SlackNotificationTests {
                 .thenReturn(java.util.Optional.of(new SlackUserRef("T01BOT", botLeaderSlackId)));
         when(slackMessageClient.lookupUserByEmail(empUser.email()))
                 .thenReturn(java.util.Optional.empty());
-        when(slackMessageClient.postDirectMessage(eq(botLeaderSlackId), anyString()))
+        when(slackMessageClient.postDirectMessage(eq(botLeaderSlackId), any(SlackMessage.class)))
                 .thenReturn("1700000000.000500");
 
         String projectId = createProject("멀티 워크스페이스");
@@ -395,9 +406,9 @@ class SlackNotificationTests {
         assertThat(result.sent()).isEqualTo(1);
         assertThat(result.skipped()).isEqualTo(1);
 
-        verify(slackMessageClient, times(1)).postDirectMessage(eq(botLeaderSlackId), anyString());
-        verify(slackMessageClient, never()).postDirectMessage(eq(otherLeaderSlackId), anyString());
-        verify(slackMessageClient, never()).postDirectMessage(eq(otherEmpSlackId), anyString());
+        verify(slackMessageClient, times(1)).postDirectMessage(eq(botLeaderSlackId), any(SlackMessage.class));
+        verify(slackMessageClient, never()).postDirectMessage(eq(otherLeaderSlackId), any(SlackMessage.class));
+        verify(slackMessageClient, never()).postDirectMessage(eq(otherEmpSlackId), any(SlackMessage.class));
 
         // 로그인용 Slack 연동(다른 워크스페이스)은 덮어쓰지 않는다.
         User leaderAfter = userRepository.findById(leaderUser.id()).orElseThrow();

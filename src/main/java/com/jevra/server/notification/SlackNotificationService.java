@@ -43,6 +43,10 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
     private static final String TARGET_CHANNEL = "CHANNEL";
     private static final String TARGET_USER_DM = "USER_DM";
     private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    /** 클라이언트는 해시 라우터(createHashRouter)라서 화면 경로를 {@code /#} 뒤에 붙여야 한다. */
+    static final String HR_REVIEW_PATH = "/hr/review";
+    static final String TEAM_LEAD_REVIEW_PATH = "/manager/review";
+    static final String CAREER_UPLOAD_PATH = "/career/upload";
 
     private static final Logger log = LoggerFactory.getLogger(SlackNotificationService.class);
 
@@ -108,8 +112,8 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
 
         try {
             HrReviewSummary summary = repository.findHrReviewSummary(fileId, employeeId);
-            String text = formatHrReviewMessage(summary, employeeId, fileId, version);
-            String ts = slackMessageClient.postChannelMessage(channelId, text);
+            SlackMessage message = hrReviewMessage(summary, employeeId, fileId, version);
+            String ts = slackMessageClient.postChannelMessage(channelId, message);
             repository.markSent(dedupKey, channelId, ts);
         } catch (RuntimeException e) {
             log.warn("HR 검토 Slack 알림 발송 실패 (dedupKey={}, channel={}): {}", dedupKey, channelId, e.getMessage());
@@ -158,7 +162,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
                             leader.slackUserId(),
                             ep.employeeId(),
                             false,
-                            formatTeamLeadMessage(ep, leader.teamName())
+                            teamLeadMessage(ep, leader.teamName())
                     );
                     switch (outcome) {
                         case SENT -> sent++;
@@ -190,7 +194,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
                         recipient.slackUserId(),
                         ep.employeeId(),
                         true,
-                        formatEmployeeMessage(ep)
+                        employeeMessage(ep)
                 );
                 switch (outcome) {
                     case SENT -> sent++;
@@ -213,7 +217,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
             String cachedSlackUserId,
             String employeeId,
             boolean skipIfPendingSubmission,
-            String text
+            SlackMessage message
     ) {
         if (!repository.claim(dedupKey, eventType, TARGET_USER_DM, blankToNull(cachedSlackUserId), recipientUserId, employeeId)) {
             return Outcome.DEDUPLICATED;
@@ -255,7 +259,7 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
         }
 
         try {
-            String ts = slackMessageClient.postDirectMessage(slackUserId, text);
+            String ts = slackMessageClient.postDirectMessage(slackUserId, message);
             repository.markSent(dedupKey, slackUserId, ts);
             return Outcome.SENT;
         } catch (RuntimeException e) {
@@ -309,55 +313,47 @@ public class SlackNotificationService implements ProfileReviewNotificationHandle
         }
     }
 
-    private String formatHrReviewMessage(HrReviewSummary summary, String employeeId, String fileId, int version) {
-        return """
-                [JevRA] HR 검토 대기 알림
-                - 대상: %s (%s) / v%d
-                - 검토 항목: %d건 (묶음 %d개)
-                - 파일 ID: %s
-                - 검토 화면: %s/hr/review"""
-                .formatted(
-                        summary.employeeName(),
-                        employeeId,
-                        version,
-                        summary.reviewCount(),
-                        summary.clusterCount(),
-                        fileId,
-                        properties.frontendBaseUrl()
-                );
+    private SlackMessage hrReviewMessage(HrReviewSummary summary, String employeeId, String fileId, int version) {
+        return new SlackMessage(
+                "[JevRA] HR 검토 대기 알림",
+                List.of(
+                        "대상: %s (%s) / v%d".formatted(summary.employeeName(), employeeId, version),
+                        "검토 항목: %d건 (묶음 %d개)".formatted(summary.reviewCount(), summary.clusterCount()),
+                        "파일 ID: " + fileId
+                ),
+                "JevRA에서 검토하기",
+                screenUrl(HR_REVIEW_PATH)
+        );
     }
 
-    private String formatTeamLeadMessage(EndingParticipation ep, String teamName) {
-        return """
-                [JevRA] 팀원 프로젝트 종료 안내
-                - 팀원: %s (%s) / %s
-                - 프로젝트: %s (%s)
-                - 종료 기준: %s
-                - 확인: %s"""
-                .formatted(
-                        ep.employeeName(),
-                        ep.employeeId(),
-                        teamName,
-                        ep.projectName(),
-                        ep.projectId(),
-                        ep.periodLabel(),
-                        properties.frontendBaseUrl()
-                );
+    private SlackMessage teamLeadMessage(EndingParticipation ep, String teamName) {
+        return new SlackMessage(
+                "[JevRA] 팀원 프로젝트 종료 안내",
+                List.of(
+                        "팀원: %s (%s) / %s".formatted(ep.employeeName(), ep.employeeId(), teamName),
+                        "프로젝트: %s (%s)".formatted(ep.projectName(), ep.projectId()),
+                        "종료 기준: " + ep.periodLabel()
+                ),
+                "JevRA에서 확인하기",
+                screenUrl(TEAM_LEAD_REVIEW_PATH)
+        );
     }
 
-    private String formatEmployeeMessage(EndingParticipation ep) {
-        return """
-                [JevRA] 프로젝트 종료 · 경력 프로필 갱신 요청
-                - 프로젝트: %s (%s)
-                - 종료 기준: %s
-                - 프로젝트가 마무리되었습니다. 최신 수행이력을 경력 프로필에 반영해 제출해 주세요.
-                - 경력 제출: %s"""
-                .formatted(
-                        ep.projectName(),
-                        ep.projectId(),
-                        ep.periodLabel(),
-                        properties.frontendBaseUrl()
-                );
+    private SlackMessage employeeMessage(EndingParticipation ep) {
+        return new SlackMessage(
+                "[JevRA] 프로젝트 종료 · 경력 프로필 갱신 요청",
+                List.of(
+                        "프로젝트: %s (%s)".formatted(ep.projectName(), ep.projectId()),
+                        "종료 기준: " + ep.periodLabel(),
+                        "프로젝트가 마무리되었습니다. 최신 수행이력을 경력 프로필에 반영해 제출해 주세요."
+                ),
+                "JevRA에서 경력 제출하기",
+                screenUrl(CAREER_UPLOAD_PATH)
+        );
+    }
+
+    private String screenUrl(String path) {
+        return properties.frontendBaseUrl() + "/#" + path;
     }
 
     @PreDestroy

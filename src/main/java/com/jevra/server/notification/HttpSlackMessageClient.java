@@ -46,11 +46,11 @@ public class HttpSlackMessageClient implements SlackMessageClient {
     }
 
     @Override
-    public String postChannelMessage(String channelId, String text) {
+    public String postChannelMessage(String channelId, SlackMessage message) {
         requireBotToken();
         PostMessageResponse response = postJson(
                 "/chat.postMessage",
-                Map.of("channel", channelId, "text", text),
+                Map.of("channel", channelId, "text", message.fallbackText(), "blocks", message.blocks()),
                 PostMessageResponse.class,
                 "chat.postMessage"
         );
@@ -61,7 +61,7 @@ public class HttpSlackMessageClient implements SlackMessageClient {
     }
 
     @Override
-    public String postDirectMessage(String slackUserId, String text) {
+    public String postDirectMessage(String slackUserId, SlackMessage message) {
         requireBotToken();
         OpenConversationResponse open = postJson(
                 "/conversations.open",
@@ -72,7 +72,7 @@ public class HttpSlackMessageClient implements SlackMessageClient {
         if (open == null || !open.ok() || open.channel() == null || isBlank(open.channel().id())) {
             throw new SlackApiException("Slack conversations.open 실패: " + errorOf(open == null ? null : open.error()));
         }
-        return postChannelMessage(open.channel().id(), text);
+        return postChannelMessage(open.channel().id(), message);
     }
 
     @Override
