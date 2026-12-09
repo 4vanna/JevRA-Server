@@ -362,6 +362,43 @@ docker stop jevra-be-check && docker rm jevra-be-check
 - `user.team`은 HR이 지정한 현재 팀입니다. 구성원 ID가 없거나 팀이 없으면 `null`입니다.
 - HR이 삭제한 계정은 로그인·재발급이 401이고, 남은 Access 토큰으로 `/users/me`를 불러도 401입니다.
 
+### Slack 로그인 연동 (프론트엔드)
+
+HR이 `POST /api/v1/admin/users`로 미리 등록한 계정만 Slack으로 로그인할 수 있습니다.
+첫 로그인 때 Slack 계정 이메일로 등록된 계정을 찾아 Slack 계정과 연결하고, 다음부터는 Slack 계정 ID로 바로 찾습니다.
+응답은 이메일·비밀번호 로그인과 같은 `TokenResponse`라서 이후 토큰 저장·재발급 흐름은 그대로 씁니다.
+
+1. `GET /api/v1/auth/slack/config` → `{enabled, clientId, teamId}`. `enabled=false`면 Slack 로그인 버튼을 숨깁니다.
+2. `state`, `nonce`를 무작위로 만들어 보관하고 Slack 인가 화면을 엽니다.
+   ```
+   https://slack.com/openid/connect/authorize
+     ?response_type=code
+     &scope=openid%20email%20profile
+     &client_id={clientId}
+     &redirect_uri={redirectUri}
+     &state={state}
+     &nonce={nonce}
+     &team={teamId}
+   ```
+3. Slack이 `{redirectUri}?code=...&state=...`로 돌려보내면 `state`가 보관한 값과 같은지 확인합니다.
+4. `POST /api/v1/auth/slack` `{code, redirectUri, nonce}`로 토큰을 받습니다. `redirectUri`는 2번에서 쓴 값과 글자까지 같아야 합니다.
+
+허용 `redirectUri`는 서버 `SLACK_ALLOWED_REDIRECT_URIS`와 Slack App의 **OAuth & Permissions → Redirect URLs** 양쪽에 똑같이 등록돼 있어야 합니다.
+운영 기본값은 `https://p3-4.skala-ai.com/auth/slack/callback`, `http://localhost:5173/auth/slack/callback`입니다.
+
+- **Electron 앱:** `app://jevra`로는 Slack이 돌려보낼 수 없습니다. 인가 화면을 앱 안의 `BrowserWindow`로 열고,
+  `webContents`의 `will-redirect`/`will-navigate`에서 주소가 `https://p3-4.skala-ai.com/auth/slack/callback`으로 시작하면
+  이동을 막고(`event.preventDefault()`) `code`·`state`를 꺼내 쓰세요. 운영 도메인 루트는 백엔드(Swagger Basic Auth)라서 실제로 열리면 401이 뜹니다.
+- **웹 개발 서버(`localhost:5173`):** 클라이언트는 해시 라우터라서 `/auth/slack/callback`도 `index.html`이 열립니다. 앱이 처음 뜰 때 `window.location.pathname`·`search`에서 `code`·`state`를 읽어 처리하세요.
+
+| 상태 | 의미 |
+|---|---|
+| 400 | 허용되지 않은 `redirectUri` |
+| 401 | 잘못되거나 이미 쓴 `code`, Slack 이메일 미인증, `nonce` 불일치, 삭제(비활성)된 계정 |
+| 403 | 허용되지 않은 워크스페이스, HR이 사전 등록하지 않은 이메일 |
+| 409 | 해당 JevRA 계정이 이미 다른 Slack 계정과 연결됨 |
+| 503 | 서버에 Slack 로그인이 설정되지 않음 (`SLACK_AUTH_ENABLED`, Client ID/Secret), Slack 인증 서버 연결 실패 |
+
 ### HR 사용자 관리 API
 
 모두 HR 전용입니다 (다른 역할은 403).
