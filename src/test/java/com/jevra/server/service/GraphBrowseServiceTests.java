@@ -214,6 +214,81 @@ class GraphBrowseServiceTests {
         assertThat(project.parts()).isNull();
     }
 
+    @Test
+    void cachesUnrestrictedOverviewUntilTtlOrEvictionAndSkipsRestrictedScope() {
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        var cachedService = new GraphBrowseService(repository, java.time.Duration.ofSeconds(60), now::get);
+        when(repository.execute(eq(Query.GRAPH_OVERVIEW), anyMap())).thenReturn(List.of(
+                Map.of("id", "PROJECT:P1", "type", "PROJECT", "label", "P1", "degree", 1L)));
+
+        // 동일 전사 조회(노드 타입 순서 무관)는 캐시 적중
+        var first = cachedService.overview(
+                ALL, List.of(com.jevra.server.dto.GraphNodeType.PROJECT, com.jevra.server.dto.GraphNodeType.EMPLOYEE), false);
+        var second = cachedService.overview(
+                ALL, List.of(com.jevra.server.dto.GraphNodeType.EMPLOYEE, com.jevra.server.dto.GraphNodeType.PROJECT), false);
+        assertThat(second).isSameAs(first);
+        verify(repository, times(1)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // includeIsolated가 다르면 별도 키로 조회
+        cachedService.overview(
+                ALL, List.of(com.jevra.server.dto.GraphNodeType.EMPLOYEE, com.jevra.server.dto.GraphNodeType.PROJECT), true);
+        verify(repository, times(2)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // 제한된 조회 범위(팀장/팀원)는 캐시하지 않음
+        var restricted = Scope.of(Set.of("V001"));
+        cachedService.overview(restricted, List.of(), false);
+        cachedService.overview(restricted, List.of(), false);
+        verify(repository, times(4)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // 수동 무효화 후 재조회
+        cachedService.evictOverviewCache();
+        cachedService.overview(
+                ALL, List.of(com.jevra.server.dto.GraphNodeType.EMPLOYEE, com.jevra.server.dto.GraphNodeType.PROJECT), false);
+        verify(repository, times(5)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // TTL 만료 후 재조회
+        now.addAndGet(java.time.Duration.ofSeconds(60).toNanos());
+        cachedService.overview(
+                ALL, List.of(com.jevra.server.dto.GraphNodeType.EMPLOYEE, com.jevra.server.dto.GraphNodeType.PROJECT), false);
+        verify(repository, times(6)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+
+        // 빈 타입 목록과 전체 타입 목록은 같은 캐시 키를 공유
+        var emptyTypes = cachedService.overview(ALL, List.of(), false);
+        var allTypes = cachedService.overview(ALL, List.of(com.jevra.server.dto.GraphNodeType.values()), false);
+        assertThat(allTypes).isSameAs(emptyTypes);
+        verify(repository, times(7)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+    }
+
+    @Test
+    void skipsCachingOverviewWhenEvictedDuringInFlightQuery() {
+        var now = new java.util.concurrent.atomic.AtomicLong(1_000L);
+        var cachedService = new GraphBrowseService(repository, java.time.Duration.ofSeconds(60), now::get);
+        List<Map<String, Object>> stale = List.of(
+                Map.of("id", "PROJECT:OLD", "type", "PROJECT", "label", "OLD", "degree", 1L));
+        List<Map<String, Object>> fresh = List.of(
+                Map.of("id", "PROJECT:NEW", "type", "PROJECT", "label", "NEW", "degree", 1L));
+
+        when(repository.execute(eq(Query.GRAPH_OVERVIEW), anyMap()))
+                .thenAnswer(inv -> {
+                    // 조회 도중 경력 확정 동기화가 끝나 캐시가 무효화된 상황을 재현
+                    cachedService.evictOverviewCache();
+                    return stale;
+                })
+                .thenReturn(fresh);
+
+        var first = cachedService.overview(ALL, List.of(), false);
+        assertThat(first.nodes()).extracting(com.jevra.server.dto.GraphOverviewResponse.Node::id)
+                .containsExactly("PROJECT:OLD");
+
+        // 구 결과가 캐시에 저장되지 않았으므로 다음 조회는 Neo4j를 다시 읽고 최신 결과를 캐싱한다.
+        var second = cachedService.overview(ALL, List.of(), false);
+        var third = cachedService.overview(ALL, List.of(), false);
+        assertThat(second.nodes()).extracting(com.jevra.server.dto.GraphOverviewResponse.Node::id)
+                .containsExactly("PROJECT:NEW");
+        assertThat(third).isSameAs(second);
+        verify(repository, times(2)).execute(eq(Query.GRAPH_OVERVIEW), anyMap());
+    }
+
     private void center() {
         when(repository.execute(Query.GRAPH_NODE, Map.of("nodeId", "V001")))
                 .thenReturn(List.of(Map.of("node", node("EMPLOYEE:V001"))));

@@ -11,6 +11,7 @@ import com.jevra.server.profile.ProfileAccessScope.Scope;
 import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.repository.GraphSearchRepository;
 import com.jevra.server.repository.GraphSearchRepository.Query;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -18,7 +19,12 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 import java.util.stream.Stream;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -34,9 +40,34 @@ public class GraphBrowseService {
     private static final int MAX_OFFSET = 10_000;
 
     private final GraphSearchRepository repository;
+    private final long overviewCacheTtlNanos;
+    private final LongSupplier nanoClock;
+    private final Map<OverviewCacheKey, CachedOverview> overviewCache = new ConcurrentHashMap<>();
+    private final AtomicLong overviewCacheGeneration = new AtomicLong();
 
     public GraphBrowseService(GraphSearchRepository repository) {
+        this(repository, Duration.ZERO, System::nanoTime);
+    }
+
+    @Autowired
+    public GraphBrowseService(
+            GraphSearchRepository repository,
+            @Value("${jevra.graph.overview-cache-ttl:60s}") Duration overviewCacheTtl) {
+        this(repository, overviewCacheTtl, System::nanoTime);
+    }
+
+    GraphBrowseService(GraphSearchRepository repository, Duration overviewCacheTtl, LongSupplier nanoClock) {
         this.repository = repository;
+        this.overviewCacheTtlNanos = overviewCacheTtl == null || overviewCacheTtl.isNegative() || overviewCacheTtl.isZero()
+                ? 0L
+                : overviewCacheTtl.toNanos();
+        this.nanoClock = nanoClock;
+    }
+
+    /** 경력 확정 그래프 동기화 완료 시 전사 개요 캐시를 비운다. */
+    public void evictOverviewCache() {
+        overviewCacheGeneration.incrementAndGet();
+        overviewCache.clear();
     }
 
     public GraphResponse browse(Scope scope, String centerNodeId, int depth, int limitNodes, int limitEdges,
@@ -96,7 +127,21 @@ public class GraphBrowseService {
     }
 
     public GraphOverviewResponse overview(Scope scope, List<GraphNodeType> nodeTypes, boolean includeIsolated) {
-        List<String> types = nodeTypes.stream().map(Enum::name).distinct().toList();
+        List<String> distinctTypes = nodeTypes.stream().map(Enum::name).distinct().sorted().toList();
+        List<String> types = distinctTypes.size() == GraphNodeType.values().length ? List.of() : distinctTypes;
+        boolean cacheable = scope.unrestricted() && overviewCacheTtlNanos > 0;
+        OverviewCacheKey cacheKey = cacheable ? new OverviewCacheKey(types, includeIsolated) : null;
+        long generation = cacheable ? overviewCacheGeneration.get() : 0L;
+        if (cacheable) {
+            long now = nanoClock.getAsLong();
+            CachedOverview cached = overviewCache.get(cacheKey);
+            if (cached != null) {
+                if (now - cached.expiresAtNanos() < 0) {
+                    return cached.response();
+                }
+                overviewCache.remove(cacheKey, cached);
+            }
+        }
         List<Map<String, Object>> rows = repository.execute(Query.GRAPH_OVERVIEW, scoped(scope, Map.of(
                 "nodeTypes", types,
                 "includeIsolated", includeIsolated)));
@@ -117,8 +162,23 @@ public class GraphBrowseService {
                 counts.merge(type, 1, Integer::sum);
             }
         }
-        return new GraphOverviewResponse(List.copyOf(nodes), counts);
+        GraphOverviewResponse response = new GraphOverviewResponse(
+                List.copyOf(nodes), Collections.unmodifiableMap(counts));
+        if (cacheable && overviewCacheGeneration.get() == generation) {
+            long now = nanoClock.getAsLong();
+            overviewCache.entrySet().removeIf(entry -> now - entry.getValue().expiresAtNanos() >= 0);
+            CachedOverview entry = new CachedOverview(response, now + overviewCacheTtlNanos);
+            overviewCache.put(cacheKey, entry);
+            if (overviewCacheGeneration.get() != generation) {
+                overviewCache.remove(cacheKey, entry);
+            }
+        }
+        return response;
     }
+
+    private record OverviewCacheKey(List<String> nodeTypes, boolean includeIsolated) {}
+
+    private record CachedOverview(GraphOverviewResponse response, long expiresAtNanos) {}
 
     /**
      * 직원 노드의 산점도 지표(m, 스킬셋, 보유기술, 참여 목록)를 조립한다.

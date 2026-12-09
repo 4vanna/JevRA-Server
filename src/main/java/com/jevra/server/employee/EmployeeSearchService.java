@@ -107,12 +107,40 @@ public class EmployeeSearchService {
                 employeeQueryService.loadJobSkillsetsByEmployee(candidateIds);
         Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> currentSkillsByEmp =
                 employeeQueryService.loadCurrentSkillsByEmployee(candidateIds);
+
+        // 무거운 참여이력(participations)을 읽기 전에 가벼운 보유기술·직무·스킬셋 조건으로 후보를 먼저 줄인다.
+        if (!req.memberSkillIds().isEmpty() || !req.jobIds().isEmpty() || !req.skillsetIds().isEmpty()) {
+            candidates = candidates.stream()
+                    .filter(row -> matchesLightweightProfileFilters(
+                            row.employeeId(), req, currentSkillsByEmp, jobSkillsetsByEmp))
+                    .toList();
+            if (candidates.isEmpty()) {
+                return new EmployeeSearchResponse(List.of(), req.applied(), req.unapplied(), List.of());
+            }
+            candidateIds = candidates.stream()
+                    .map(EmployeeQueryService.EmployeeSummaryRow::employeeId)
+                    .toList();
+        }
+
+        Map<String, List<EmployeeDetailResponse.CertificationItem>> preloadedCertsByEmp = null;
+        if (!req.certificationIds().isEmpty()) {
+            preloadedCertsByEmp = employeeQueryService.loadCertificationsByEmployee(candidateIds);
+            Map<String, List<EmployeeDetailResponse.CertificationItem>> certsLookup = preloadedCertsByEmp;
+            candidates = candidates.stream()
+                    .filter(row -> certsLookup.getOrDefault(row.employeeId(), List.of()).stream()
+                            .map(EmployeeDetailResponse.CertificationItem::certificationId)
+                            .anyMatch(req.certificationIds()::contains))
+                    .toList();
+            if (candidates.isEmpty()) {
+                return new EmployeeSearchResponse(List.of(), req.applied(), req.unapplied(), List.of());
+            }
+            candidateIds = candidates.stream()
+                    .map(EmployeeQueryService.EmployeeSummaryRow::employeeId)
+                    .toList();
+        }
+
         Map<String, List<EmployeeDetailResponse.ParticipationItem>> participationsByEmp =
                 employeeQueryService.loadParticipationsByEmployee(candidateIds);
-        Map<String, List<EmployeeDetailResponse.CertificationItem>> certificationsByEmp =
-                req.certificationIds().isEmpty()
-                        ? Map.of()
-                        : employeeQueryService.loadCertificationsByEmployee(candidateIds);
 
         YearMonth askedYm = YearMonth.from(req.askedAt());
         boolean narrowApplied = reference != null || req.projectStatus() != null || req.period() != null;
@@ -168,47 +196,9 @@ public class EmployeeSearchService {
                 continue;
             }
 
-            // 7) memberSkillIds (OR)
+            // 7) ID 조건 (sameProject=true면 보유기술을 제외하고 프로젝트 하나 안에서 모두 만족)
             List<EmployeeDetailResponse.CurrentSkillItem> currentSkills =
                     currentSkillsByEmp.getOrDefault(empId, List.of());
-            if (!req.memberSkillIds().isEmpty()) {
-                boolean hasMemberSkill = currentSkills.stream()
-                        .map(EmployeeDetailResponse.CurrentSkillItem::memberSkillId)
-                        .anyMatch(req.memberSkillIds()::contains);
-                if (!hasMemberSkill) {
-                    continue;
-                }
-            }
-
-            // 8) jobIds / skillsetIds / certificationIds (각각 OR)
-            List<EmployeeDetailResponse.JobSkillsetItem> jobSkillsets =
-                    jobSkillsetsByEmp.getOrDefault(empId, List.of());
-            if (!req.jobIds().isEmpty()) {
-                boolean hasJob = jobSkillsets.stream()
-                        .map(EmployeeDetailResponse.JobSkillsetItem::jobId)
-                        .anyMatch(req.jobIds()::contains);
-                if (!hasJob) {
-                    continue;
-                }
-            }
-            if (!req.skillsetIds().isEmpty()) {
-                boolean hasSkillset = jobSkillsets.stream()
-                        .map(EmployeeDetailResponse.JobSkillsetItem::skillsetId)
-                        .anyMatch(req.skillsetIds()::contains);
-                if (!hasSkillset) {
-                    continue;
-                }
-            }
-            if (!req.certificationIds().isEmpty()) {
-                boolean hasCert = certificationsByEmp.getOrDefault(empId, List.of()).stream()
-                        .map(EmployeeDetailResponse.CertificationItem::certificationId)
-                        .anyMatch(req.certificationIds()::contains);
-                if (!hasCert) {
-                    continue;
-                }
-            }
-
-            // 9) ID 조건 (sameProject=true면 보유기술을 제외하고 프로젝트 하나 안에서 모두 만족)
             boolean idMatched;
             if (req.sameProject()) {
                 idMatched = narrowed.stream()
@@ -229,7 +219,7 @@ public class EmployeeSearchService {
         }
 
         List<EmployeeDetailResponse> items = employeeQueryService.assembleEmployeeDetails(
-                matched, jobSkillsetsByEmp, currentSkillsByEmp, participationsByEmp
+                matched, jobSkillsetsByEmp, currentSkillsByEmp, participationsByEmp, preloadedCertsByEmp
         );
 
         List<String> notes = new ArrayList<>();
@@ -241,6 +231,43 @@ public class EmployeeSearchService {
         }
 
         return new EmployeeSearchResponse(items, req.applied(), req.unapplied(), List.copyOf(notes));
+    }
+
+    private static boolean matchesLightweightProfileFilters(
+            String empId,
+            ParsedRequest req,
+            Map<String, List<EmployeeDetailResponse.CurrentSkillItem>> currentSkillsByEmp,
+            Map<String, List<EmployeeDetailResponse.JobSkillsetItem>> jobSkillsetsByEmp
+    ) {
+        if (!req.memberSkillIds().isEmpty()) {
+            boolean hasMemberSkill = currentSkillsByEmp.getOrDefault(empId, List.of()).stream()
+                    .map(EmployeeDetailResponse.CurrentSkillItem::memberSkillId)
+                    .anyMatch(req.memberSkillIds()::contains);
+            if (!hasMemberSkill) {
+                return false;
+            }
+        }
+        if (!req.jobIds().isEmpty() || !req.skillsetIds().isEmpty()) {
+            List<EmployeeDetailResponse.JobSkillsetItem> jobSkillsets =
+                    jobSkillsetsByEmp.getOrDefault(empId, List.of());
+            if (!req.jobIds().isEmpty()) {
+                boolean hasJob = jobSkillsets.stream()
+                        .map(EmployeeDetailResponse.JobSkillsetItem::jobId)
+                        .anyMatch(req.jobIds()::contains);
+                if (!hasJob) {
+                    return false;
+                }
+            }
+            if (!req.skillsetIds().isEmpty()) {
+                boolean hasSkillset = jobSkillsets.stream()
+                        .map(EmployeeDetailResponse.JobSkillsetItem::skillsetId)
+                        .anyMatch(req.skillsetIds()::contains);
+                if (!hasSkillset) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     private Set<String> resolveRequesterTeamIds(Jwt jwt) {

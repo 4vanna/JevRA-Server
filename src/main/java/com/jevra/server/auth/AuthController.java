@@ -3,6 +3,8 @@ package com.jevra.server.auth;
 import com.jevra.server.auth.dto.LoginRequest;
 import com.jevra.server.auth.dto.RefreshRequest;
 import com.jevra.server.auth.dto.SignupRequest;
+import com.jevra.server.auth.dto.SlackConfigResponse;
+import com.jevra.server.auth.dto.SlackLoginRequest;
 import com.jevra.server.auth.dto.TokenResponse;
 import com.jevra.server.user.dto.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
@@ -10,13 +12,14 @@ import io.swagger.v3.oas.annotations.security.SecurityRequirements;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-@Tag(name = "01. 인증", description = "회원가입, 로그인, 토큰 재발급·로그아웃 API (토큰 불필요)")
+@Tag(name = "01. 인증", description = "회원가입, 로그인, Slack OIDC 로그인, 토큰 재발급·로그아웃 API (토큰 불필요)")
 @RestController
 @RequestMapping("/api/v1/auth")
 public class AuthController {
@@ -47,6 +50,26 @@ public class AuthController {
     @PostMapping("/login")
     public TokenResponse login(@Valid @RequestBody LoginRequest request) {
         return authService.login(request);
+    }
+
+    @Operation(
+            summary = "Slack OIDC 설정 조회",
+            description = "[공개] 프론트엔드 Slack 로그인 버튼 구성에 필요한 활성화 여부, Client ID, 허용 워크스페이스 ID를 반환합니다."
+    )
+    @SecurityRequirements
+    @GetMapping("/slack/config")
+    public SlackConfigResponse slackConfig() {
+        return authService.slackConfig();
+    }
+
+    @Operation(
+            summary = "Slack OIDC 로그인 (토큰 발급)",
+            description = "[공개] Slack OIDC 인가 코드를 검증하고, HR이 사전에 등록한 활성 계정과 연동한 뒤 기존과 동일한 Access/Refresh 토큰을 발급합니다."
+    )
+    @SecurityRequirements
+    @PostMapping("/slack")
+    public TokenResponse loginWithSlack(@Valid @RequestBody SlackLoginRequest request) {
+        return authService.loginWithSlack(request);
     }
 
     @Operation(

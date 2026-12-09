@@ -21,6 +21,7 @@ spec:
         app: backend
     spec:
       serviceAccountName: s3-access
+      terminationGracePeriodSeconds: 30
       containers:
         - name: backend
           image: __IMAGE__
@@ -28,6 +29,8 @@ spec:
             - configMapRef:
                 name: s3-config
           env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=55.0 -XX:+UseG1GC"
             - name: SPRING_DATASOURCE_URL
               valueFrom:
                 secretKeyRef:
@@ -62,6 +65,38 @@ spec:
             # 가입 허용 이메일 도메인 (쉼표 구분). 이메일 인증 없이 이 도메인만 가입할 수 있다.
             - name: ALLOWED_EMAIL_DOMAINS
               value: sk.com
+            # Slack OIDC 로그인 (#166, JEV-239). slack-secret 포털 생성 전에도 Pod가 기동되도록 optional: true 유지.
+            - name: SLACK_AUTH_ENABLED
+              value: "false"
+            - name: SLACK_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: slack-secret
+                  key: SLACK_CLIENT_ID
+                  optional: true
+            - name: SLACK_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: slack-secret
+                  key: SLACK_CLIENT_SECRET
+                  optional: true
+            - name: SLACK_ALLOWED_TEAM_ID
+              value: ""
+            - name: SLACK_ALLOWED_REDIRECT_URIS
+              value: "https://p3-4.skala-ai.com/auth/slack/callback,http://localhost:5173/auth/slack/callback"
+            # Slack Bot 알림 (#167, JEV-240). 포털 slack-secret 생성 전까지 mock 유지.
+            - name: SLACK_NOTIFY_MODE
+              value: "mock"
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: slack-secret
+                  key: SLACK_BOT_TOKEN
+                  optional: true
+            - name: SLACK_HR_REVIEW_CHANNEL_ID
+              value: ""
+            - name: FRONTEND_BASE_URL
+              value: "https://p3-4.skala-ai.com"
             # 경력 파일 원본 저장소. 버킷은 s3-config 의 S3_BUCKET.
             - name: STORAGE_TYPE
               value: s3
@@ -97,12 +132,21 @@ spec:
               path: /health
               port: 8080
             periodSeconds: 5
+            timeoutSeconds: 3
             failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /health
               port: 8080
             periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 5
 ---
 apiVersion: v1
 kind: Service

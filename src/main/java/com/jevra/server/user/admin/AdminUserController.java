@@ -3,6 +3,7 @@ package com.jevra.server.user.admin;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.admin.dto.AdminUserItem;
 import com.jevra.server.user.admin.dto.AdminUserListResponse;
+import com.jevra.server.user.admin.dto.CreateUserRequest;
 import com.jevra.server.user.admin.dto.UpdateUserRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -16,14 +17,15 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** HR 사용자 관리 API (API-061~063). 모두 HR 전용이다. */
-@Tag(name = "14. HR 사용자 관리", description = "HR 전용 활성 사용자 목록 조회, 역할·팀·직무·직책 수정 및 계정 소프트 삭제")
+/** HR 사용자 관리 API (사전 등록 + API-061~063). 모두 HR 전용이다. */
+@Tag(name = "14. HR 사용자 관리", description = "HR 전용 사용자 사전 등록, 활성 사용자 목록 조회, 역할·팀·직무·직책 수정 및 계정 소프트 삭제")
 @RestController
 @RequestMapping("/api/v1/admin/users")
 @PreAuthorize("hasRole('HR')")
@@ -33,6 +35,20 @@ public class AdminUserController {
 
     public AdminUserController(AdminUserService service) {
         this.service = service;
+    }
+
+    /** HR 사용자 사전 등록 (Slack OIDC 로그인 전용, 비밀번호 없음). */
+    @Operation(
+            summary = "사용자 사전 등록 (Slack 로그인 전용)",
+            description = "[HR 전용] 비밀번호 없는 활성 계정을 사전 등록합니다(이메일 도메인 제한 없음). employeeId를 생략하면 V201~ 미사용 사번을 자동 발급합니다."
+    )
+    @PostMapping
+    @ResponseStatus(HttpStatus.CREATED)
+    public AdminUserItem create(
+            @Valid @RequestBody CreateUserRequest request,
+            @AuthenticationPrincipal Jwt jwt
+    ) {
+        return service.create(currentUserId(jwt), request);
     }
 
     /** API-061: 활성 사용자 목록. {@code q}는 이름·이메일·구성원 ID 부분 일치. */
