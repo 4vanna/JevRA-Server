@@ -120,7 +120,7 @@ DB와 외부 서비스 연결 상태는 검사하지 않습니다.
 | `SLACK_NOTIFY_MODE` | `mock` | Slack Bot 알림 모드 (`real` / `mock`) |
 | `SLACK_BOT_TOKEN` | 빈 값 | Slack Bot User OAuth Token (`xoxb-...`, K8s `slack-secret`) |
 | `SLACK_HR_REVIEW_CHANNEL_ID` | 빈 값 | HR 검토 대기 알림 채널 ID (`C...`, 봇 `/invite` 필요) |
-| `FRONTEND_BASE_URL` | `http://localhost:5173` | Slack 알림 버튼이 여는 프론트엔드 URL (해시 라우터 기준 `{URL}/#/hr/review`, `/#/manager/review`, `/#/career/upload`) |
+| `FRONTEND_BASE_URL` | `http://localhost:8080` | Slack 알림 버튼이 여는 **서버** 주소. 버튼은 `{URL}/open/hr/review`, `/open/manager/review`, `/open/career/upload` 중계 페이지를 열고, 이 페이지가 `jevra://open/...`로 앱을 띄웁니다 |
 | `SLACK_PROJECT_END_CRON` | `0 0 9 * * *` | 프로젝트 종료 DM 배치 cron 표현식 (`Asia/Seoul`) |
 | `SLACK_LOOKUP_BY_EMAIL_ENABLED` | `true` | Slack 미연동 사용자, 또는 봇과 다른 워크스페이스(`auth.test` `team_id` 기준)로 연동된 사용자 DM 시 `users.lookupByEmail` fallback 여부 (미연동 사용자만 결과 캐시) |
 | `CORS_ALLOWED_ORIGINS` | `app://jevra,http://localhost:5173` | API 호출 허용 출처 (쉼표 구분) |
@@ -386,9 +386,9 @@ HR이 `POST /api/v1/admin/users`로 미리 등록한 계정만 Slack으로 로�
 허용 `redirectUri`는 서버 `SLACK_ALLOWED_REDIRECT_URIS`와 Slack App의 **OAuth & Permissions → Redirect URLs** 양쪽에 똑같이 등록돼 있어야 합니다.
 운영 기본값은 `https://p3-4.skala-ai.com/auth/slack/callback`, `http://localhost:5173/auth/slack/callback`입니다.
 
-- **Electron 앱:** `app://jevra`로는 Slack이 돌려보낼 수 없습니다. 인가 화면을 앱 안의 `BrowserWindow`로 열고,
-  `webContents`의 `will-redirect`/`will-navigate`에서 주소가 `https://p3-4.skala-ai.com/auth/slack/callback`으로 시작하면
-  이동을 막고(`event.preventDefault()`) `code`·`state`를 꺼내 쓰세요. 운영 도메인 루트는 백엔드(Swagger Basic Auth)라서 실제로 열리면 401이 뜹니다.
+- **Electron 앱:** 인가 화면을 기본 브라우저로 엽니다. Slack이 브라우저를 `https://p3-4.skala-ai.com/auth/slack/callback?code=…&state=…`로 보내면
+  서버 중계 페이지가 받은 쿼리를 그대로 붙여 `jevra://auth/slack/callback?code=…&state=…`로 앱을 엽니다(아래 표). 앱은 여기서 `code`·`state`를 꺼내 쓰고,
+  `POST /api/v1/auth/slack`의 `redirectUri`는 그대로 `https://p3-4.skala-ai.com/auth/slack/callback`을 보냅니다.
 - **웹 개발 서버(`localhost:5173`):** 클라이언트는 해시 라우터라서 `/auth/slack/callback`도 `index.html`이 열립니다. 앱이 처음 뜰 때 `window.location.pathname`·`search`에서 `code`·`state`를 읽어 처리하세요.
 
 | 상태 | 의미 |
@@ -398,6 +398,17 @@ HR이 `POST /api/v1/admin/users`로 미리 등록한 계정만 Slack으로 로�
 | 403 | 허용되지 않은 워크스페이스, HR이 사전 등록하지 않은 이메일 |
 | 409 | 해당 JevRA 계정이 이미 다른 Slack 계정과 연결됨 |
 | 503 | 서버에 Slack 로그인이 설정되지 않음 (`SLACK_AUTH_ENABLED`, Client ID/Secret), Slack 인증 서버 연결 실패 |
+
+#### 앱 딥링크 중계 페이지 (#179)
+
+앱은 웹 화면이 없고 Slack은 콜백으로 HTTPS만 받아서, 브라우저가 여는 주소는 서버가 받아 `jevra://`로 넘깁니다. 둘 다 토큰 없이 열리는 HTML입니다.
+
+| 브라우저가 여는 주소 (서버) | 넘기는 주소 (앱) |
+|---|---|
+| `GET /auth/slack/callback?{쿼리}` | `jevra://auth/slack/callback?{받은 쿼리 그대로}` |
+| `GET /open/{화면 경로}` (예: `/open/hr/review`) | `jevra://open/{화면 경로}`. 경로가 `^/[A-Za-z0-9/_-]*$`가 아니면 400 |
+
+페이지는 바로 `location.replace`로 넘기고, 안 열릴 때를 위한 [JevRA 열기] 버튼을 보여 줍니다. 응답에는 `Cache-Control: no-store`, `Referrer-Policy: no-referrer`, 해시 기반 CSP를 붙입니다.
 
 ### HR 사용자 관리 API
 

@@ -21,7 +21,7 @@ public record SlackNotificationProperties(
 ) {
 
     private static final String DEFAULT_MODE = "mock";
-    private static final String DEFAULT_FRONTEND_BASE_URL = "http://localhost:5173";
+    private static final String DEFAULT_FRONTEND_BASE_URL = "http://localhost:8080";
     private static final String DEFAULT_CRON = "0 0 9 * * *";
     private static final Duration DEFAULT_CONNECT_TIMEOUT = Duration.ofSeconds(3);
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(5);
