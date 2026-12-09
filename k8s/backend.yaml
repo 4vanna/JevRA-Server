@@ -66,8 +66,9 @@ spec:
             - name: ALLOWED_EMAIL_DOMAINS
               value: sk.com
             # Slack OIDC 로그인 (#166, JEV-239). slack-secret 포털 생성 전에도 Pod가 기동되도록 optional: true 유지.
+            # SLACK_CLIENT_ID/SECRET이 없으면 활성화해도 /auth/slack/config가 enabled=false를 반환하고 로그인은 503이다.
             - name: SLACK_AUTH_ENABLED
-              value: "false"
+              value: "true"
             - name: SLACK_CLIENT_ID
               valueFrom:
                 secretKeyRef:
@@ -80,8 +81,9 @@ spec:
                   name: slack-secret
                   key: SLACK_CLIENT_SECRET
                   optional: true
+            # SKALA 워크스페이스만 허용
             - name: SLACK_ALLOWED_TEAM_ID
-              value: ""
+              value: "T089ENT4A2D"
             - name: SLACK_ALLOWED_REDIRECT_URIS
               value: "https://p3-4.skala-ai.com/auth/slack/callback,http://localhost:5173/auth/slack/callback"
             # Slack Bot 알림 (#167, JEV-240). 포털 slack-secret 생성 전까지 mock 유지.
