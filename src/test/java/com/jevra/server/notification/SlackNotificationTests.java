@@ -123,10 +123,10 @@ class SlackNotificationTests {
                 .contains("홍길동")
                 .contains(empId)
                 .contains(reviewUpload.fileId())
-                .contains("https://p3-4.skala-ai.com/#/hr/review");
+                .contains("https://p3-4.skala-ai.com/open/hr/review");
         // 해시 라우터 주소로 HR 검토 화면을 여는 버튼
         assertThat(sent.buttonLabel()).isEqualTo("JevRA에서 검토하기");
-        assertThat(sent.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/hr/review");
+        assertThat(sent.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/open/hr/review");
 
         // 동일 dedup_key 재호출 시 중복 발송 없음
         notificationService.notifyHrReviewRequired(
@@ -260,7 +260,7 @@ class SlackNotificationTests {
         ArgumentCaptor<SlackMessage> leaderMessages = ArgumentCaptor.forClass(SlackMessage.class);
         verify(slackMessageClient, times(2)).postDirectMessage(eq(leaderUser.slackUserId()), leaderMessages.capture());
         assertThat(leaderMessages.getAllValues())
-                .allSatisfy(m -> assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/manager/review"));
+                .allSatisfy(m -> assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/open/manager/review"));
         assertThat(leaderMessages.getAllValues().stream().map(SlackMessage::fallbackText).toList())
                 .anySatisfy(t -> assertThat(t).contains("차세대 플랫폼 구축").contains("2099-06-01").contains("클라우드팀"))
                 .anySatisfy(t -> assertThat(t).contains("레거시 고도화").contains("2099-05월 종료 예정(정확한 일자 확인 필요)"));
@@ -270,7 +270,7 @@ class SlackNotificationTests {
         assertThat(empMessages.getAllValues())
                 .allSatisfy(m -> {
                     assertThat(m.buttonLabel()).isEqualTo("JevRA에서 경력 제출하기");
-                    assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/#/career/upload");
+                    assertThat(m.buttonUrl()).isEqualTo("https://p3-4.skala-ai.com/open/career/upload");
                 });
         assertThat(empMessages.getAllValues().stream().map(SlackMessage::fallbackText).toList())
                 .anySatisfy(t -> assertThat(t).contains("차세대 플랫폼 구축").contains("2099-06-01"))
