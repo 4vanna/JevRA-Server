@@ -101,7 +101,8 @@ public class HttpSlackOidcClient implements SlackOidcClient {
             throw new AuthException(HttpStatus.UNAUTHORIZED, "Slack ID 토큰이 유효하지 않습니다.");
         }
 
-        if (!isBlank(expectedNonce) && !expectedNonce.trim().equals(jwt.getClaimAsString("nonce"))) {
+        // nonce가 없으면 확인을 건너뛰지 않고 실패시킨다 (#183).
+        if (isBlank(expectedNonce) || !expectedNonce.trim().equals(jwt.getClaimAsString("nonce"))) {
             throw new AuthException(HttpStatus.UNAUTHORIZED, "Slack 인증 nonce가 일치하지 않습니다.");
         }
 

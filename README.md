@@ -336,7 +336,7 @@ docker stop jevra-be-check && docker rm jevra-be-check
 | POST | /api/v1/auth/signup | 없음 | 회원가입 `{email, password, name, role, employeeId?}` (role: PM, HR, TEAM_LEAD, EMPLOYEE) |
 | POST | /api/v1/auth/login | 없음 | 로그인 `{email, password}` |
 | GET | /api/v1/auth/slack/config | 없음 | Slack OIDC 로그인 설정 `{enabled, clientId, teamId}` |
-| POST | /api/v1/auth/slack | 없음 | Slack OIDC 로그인 `{code, redirectUri, nonce?}` (HR 사전 등록 활성 계정 전용) |
+| POST | /api/v1/auth/slack | 없음 | Slack OIDC 로그인 `{code, redirectUri, nonce}` (HR 사전 등록 활성 계정 전용) |
 | POST | /api/v1/auth/refresh | 없음 | 토큰 재발급 `{refreshToken}` |
 | POST | /api/v1/auth/logout | 없음 | 로그아웃 `{refreshToken}` |
 | GET | /api/v1/users/me | Bearer | 내 정보 (HR이 지정한 현재 팀 `team` 포함) |
@@ -393,7 +393,7 @@ HR이 `POST /api/v1/admin/users`로 미리 등록한 계정만 Slack으로 로�
 
 | 상태 | 의미 |
 |---|---|
-| 400 | 허용되지 않은 `redirectUri` |
+| 400 | 허용되지 않은 `redirectUri`, `nonce` 누락 |
 | 401 | 잘못되거나 이미 쓴 `code`, Slack 이메일 미인증, `nonce` 불일치, 삭제(비활성)된 계정 |
 | 403 | 허용되지 않은 워크스페이스, HR이 사전 등록하지 않은 이메일 |
 | 409 | 해당 JevRA 계정이 이미 다른 Slack 계정과 연결됨 |
