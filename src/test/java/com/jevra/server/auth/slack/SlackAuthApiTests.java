@@ -175,7 +175,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-2", "redirectUri": "%s"}
+                                {"code": "code-2", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.user.email").value(email));
@@ -191,7 +191,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-unreg", "redirectUri": "%s"}
+                                {"code": "code-unreg", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isForbidden());
 
@@ -205,7 +205,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-conflict", "redirectUri": "%s"}
+                                {"code": "code-conflict", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isConflict());
 
@@ -224,7 +224,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-deleted-linked", "redirectUri": "%s"}
+                                {"code": "code-deleted-linked", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isUnauthorized());
 
@@ -239,9 +239,27 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-deleted-unlinked", "redirectUri": "%s"}
+                                {"code": "code-deleted-unlinked", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void nonce가_없거나_비어_있으면_Slack_호출_없이_400을_반환한다() throws Exception {
+        // 가로챈 인가 코드만으로는 로그인할 수 없다 (#183)
+        mockMvc.perform(post("/api/v1/auth/slack")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code": "code-no-nonce", "redirectUri": "%s"}
+                                """.formatted(REDIRECT_URI)))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/v1/auth/slack")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"code": "code-blank-nonce", "redirectUri": "%s", "nonce": "  "}
+                                """.formatted(REDIRECT_URI)))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(slackOidcClient);
     }
 
     @Test
@@ -250,7 +268,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-bad-uri", "redirectUri": "https://evil.example/callback"}
+                                {"code": "code-bad-uri", "redirectUri": "https://evil.example/callback", "nonce": "nonce-x"}
                                 """))
                 .andExpect(status().isBadRequest());
         verifyNoInteractions(slackOidcClient);
@@ -261,7 +279,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-unverified", "redirectUri": "%s"}
+                                {"code": "code-unverified", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isUnauthorized());
 
@@ -271,7 +289,7 @@ class SlackAuthApiTests {
         mockMvc.perform(post("/api/v1/auth/slack")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
-                                {"code": "code-bad-team", "redirectUri": "%s"}
+                                {"code": "code-bad-team", "redirectUri": "%s", "nonce": "nonce-x"}
                                 """.formatted(REDIRECT_URI)))
                 .andExpect(status().isForbidden());
     }

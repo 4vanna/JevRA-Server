@@ -64,7 +64,7 @@ public class AuthController {
 
     @Operation(
             summary = "Slack OIDC 로그인 (토큰 발급)",
-            description = "[공개] Slack OIDC 인가 코드를 검증하고, HR이 사전에 등록한 활성 계정과 연동한 뒤 기존과 동일한 Access/Refresh 토큰을 발급합니다."
+            description = "[공개] Slack OIDC 인가 코드를 검증하고, HR이 사전에 등록한 활성 계정과 연동한 뒤 기존과 동일한 Access/Refresh 토큰을 발급합니다. 로그인을 시작할 때 만든 nonce가 필수이며, 없으면 400, ID 토큰의 nonce와 다르면 401입니다."
     )
     @SecurityRequirements
     @PostMapping("/slack")

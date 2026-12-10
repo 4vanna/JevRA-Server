@@ -64,6 +64,18 @@ class HttpSlackOidcClientTests {
     }
 
     @Test
+    void nonce가_없으면_ID_토큰에_nonce가_있어도_401을_반환한다() throws Exception {
+        String token = sign(baseClaims().claim("nonce", "n-123").build());
+
+        for (String missing : new String[] {null, "", "  "}) {
+            assertThatThrownBy(() -> client.verifyIdToken(token, missing))
+                    .isInstanceOf(AuthException.class)
+                    .extracting(ex -> ((AuthException) ex).getStatus())
+                    .isEqualTo(HttpStatus.UNAUTHORIZED);
+        }
+    }
+
+    @Test
     void aud_또는_iss가_다르면_401을_반환한다() throws Exception {
         String wrongAud = sign(baseClaims().audience("other-client").build());
         String wrongIss = sign(baseClaims().issuer("https://evil.example").build());
@@ -88,10 +100,12 @@ class HttpSlackOidcClientTests {
                 .expirationTime(Date.from(Instant.now().plusSeconds(300)))
                 .claim("email", "alice@partner.io")
                 .claim("email_verified", true)
+                .claim("nonce", "n-123")
                 .build());
 
-        assertThatThrownBy(() -> client.verifyIdToken(missingTeam, null))
+        assertThatThrownBy(() -> client.verifyIdToken(missingTeam, "n-123"))
                 .isInstanceOf(AuthException.class)
+                .hasMessageContaining("필수 사용자 정보")
                 .extracting(ex -> ((AuthException) ex).getStatus())
                 .isEqualTo(HttpStatus.UNAUTHORIZED);
     }
