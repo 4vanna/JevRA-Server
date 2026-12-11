@@ -58,6 +58,15 @@ tasks.register('loadEmployees', JavaExec) {
 	mainClass = 'com.jevra.server.employee.load.EmployeeRosterLoadApplication'
 }
 
+// 샘플 직원 10명(src/main/resources/sample-data)을 녹화된 AI 응답으로 실제 처리 흐름에 태워
+// PostgreSQL 확정 경력과 Neo4j에 적재한다. 접속 정보는 bootRun과 같은 환경 변수. 다시 실행해도 안전하다.
+tasks.register('loadSampleData', JavaExec) {
+	group = 'data'
+	classpath = sourceSets.main.runtimeClasspath
+	mainClass = 'com.jevra.server.JevraServerApplication'
+	args '--spring.profiles.active=sample-load'
+}
+
 // 정답지를 Neo4j에 시험 적재하고 비교한다. 빈 DB에서 실행한다.
 tasks.register('loadGraphGold', JavaExec) {
 	group = 'graph'

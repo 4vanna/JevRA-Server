@@ -6,6 +6,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Profile;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -39,5 +40,12 @@ public class AiNormalizeConfig {
             AiNormalizeProperties properties
     ) {
         return new MockAiNormalizeClient(objectMapper, properties);
+    }
+
+    @Bean
+    @Profile("sample-load")
+    @ConditionalOnProperty(name = "jevra.ai.normalize.mode", havingValue = "replay")
+    AiNormalizeClient replayAiNormalizeClient(ObjectMapper objectMapper) {
+        return new ReplayAiNormalizeClient(objectMapper);
     }
 }

@@ -426,7 +426,7 @@ public class ProfileFileService {
      * 같은 내용으로 막힌다. 저장하는 원본 바이트는 바꾸지 않는다.
      * 호출 전에 {@link #validateMarkdownContent(byte[])}로 UTF-8 검증을 마쳐야 한다.
      */
-    static String markdownContentSha256(byte[] content) {
+    public static String markdownContentSha256(byte[] content) {
         String text = new String(content, StandardCharsets.UTF_8);
         String normalized = text.replace("\r\n", "\n").replace("\r", "\n");
         return sha256Hex(normalized.getBytes(StandardCharsets.UTF_8));

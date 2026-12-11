@@ -312,13 +312,37 @@ Slack · S3 · CORS · 내부 토큰 등 전체 설정: [docs/configuration.md](
 
 ### 데이터 적재
 
+#### 검색 가능한 샘플 경력 10명 적재
+
+가상 직원 명단, 경력 MD, 녹화된 AI 응답은 [sample-data](src/main/resources/sample-data)에 있습니다. 배치는 표준 목록 적재가 끝나면 HR 업로드와 같은 경로로 원문과 판정을 저장하고, PostgreSQL 확정 경력과 Neo4j를 채웁니다. 샘플 적재에는 외부 AI 키가 필요하지 않습니다.
+
+로컬 샘플 전용 PostgreSQL과 Neo4j를 실행한 뒤 Server 루트에서 다음을 실행합니다. 비밀번호는 Infra의 `.env`와 맞추세요. 처음 지정한 `SAMPLE_HR_PASSWORD`로 `sample-hr@sk.com`에 로그인할 수 있습니다.
+
 ```bash
-# 직원 명단(구성원 ID)을 PostgreSQL employee에 적재 (이미 있는 직원은 그대로, 서버를 한 번 띄운 DB에서)
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra PGUSER=jevra PGPASSWORD=your-password \
-./gradlew loadEmployees          # AI 저장소가 ../JevRA-AI가 아니면 --args=<경로>
+export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra
+export PGUSER=jevra PGPASSWORD=your-postgres-password
+export NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD=your-neo4j-password
+export JWT_SECRET=local-dev-secret-key-at-least-32-bytes
+export SAMPLE_HR_PASSWORD=your-local-sample-password
+./gradlew loadSampleData
 ```
 
-- 입력은 `JevRA-AI/out/preprocessed` (저장소 제외 대상) → 없으면 AI 저장소에서 전처리 먼저 실행
+정상 종료하면 참여·보유 기술·그래프가 확인된 인원과 신규 업로드 수가 출력됩니다. 같은 DB에서 두 번째로 실행하면 신규 업로드는 0건입니다. 로컬 앱을 컨테이너로 실행한다면 원문 파일도 같은 볼륨에 저장되도록 [Infra 설치 절차](https://github.com/4vanna/JevRA-Infra#getting-started)의 일회성 컨테이너 명령을 사용하세요.
+
+#### 직원 명단만 적재
+
+`loadEmployees`는 AI 전처리 결과의 구성원 ID와 표시 이름을 PostgreSQL에 넣습니다. `loadGraphGold`는 Neo4j 정답 데이터 검증용입니다. 직원의 경력이나 기술로 검색하려면 위의 `loadSampleData`를 사용하세요.
+
+```bash
+# JevRA-AI 루트에서 가상 환경에 requirements.txt를 설치한 뒤 실행
+python -m src.preprocess.run data/generated/*.md --out out
+
+# JevRA-Server 루트에서 위와 같은 DB 환경 변수로 실행
+./gradlew loadEmployees
+```
+
+`loadEmployees`는 Flyway가 만들어 둔 `employee` 테이블을 사용합니다. AI 폴더가 기본 경로와 다르면 `./gradlew loadEmployees --args=/path/to/JevRA-AI`로 지정하세요.
+
 - 그래프 적재·비교: `./gradlew loadGraph` · 정답지 시험 적재: `./gradlew loadGraphGold` (빈 DB)
 
 ### Docker로 실행 (3단계 대신)
