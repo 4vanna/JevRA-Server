@@ -22,6 +22,8 @@
 
 경력 파일을 받아 **AI 정규화 → HR 검토 → 확정 경력 DB·Neo4j 반영**까지 이어 주고, 화면·챗봇이 쓰는 조회 API를 **역할별 조회 범위** 안에서 제공하는 Spring Boot 서버입니다.
 
+배포된 서버에서는 기존 계정으로 바로 검색할 수 있습니다. [서버 접속 · Postman 예제](#서버-접속) · [백엔드 로컬 실행](#백엔드-로컬-실행)
+
 | 문제 | 해결 |
 | --- | --- |
 | 경력 제출 · 팀장 승인 · AI 정규화 · HR 검토가 따로 놀면 반영 상태를 알 수 없음 | 제출 → 승인 → 비동기 정규화 → 검토 → 확정 반영을 **상태값으로 추적** |
@@ -271,92 +273,115 @@ JevRA-Server/
 
 ## Getting Started
 
-Java 17 · Docker(테스트와 로컬 DB에 필요)를 사용합니다.
+### 서버 접속
 
-### 실행
+| 사용할 환경 | API 기본 주소 (`baseUrl`) | 준비 |
+| --- | --- | --- |
+| 팀 배포 서버 | `https://p3-4.skala-ai.com` | 판교 캠퍼스 네트워크 · 기존 JevRA 계정 |
+| 백엔드 로컬 개발 | `http://localhost:8080` | 아래 [백엔드 로컬 실행](#백엔드-로컬-실행) |
+| 웹·백엔드·AI 전체 로컬 실행 | `http://localhost:8081` | 웹은 `http://localhost:3001`, AI는 `http://localhost:8002`. [Infra 설치 가이드](https://github.com/4vanna/JevRA-Infra#getting-started) |
+
+**배포 서버를 이용할 때는 설치나 샘플 적재가 필요 없습니다.** 로그인한 계정의 권한으로 그 서버에 저장된 경력을 검색합니다.
+
+Postman 환경에 `baseUrl`과 기존 계정의 `email`, `password`를 설정합니다. 두 POST 요청의 본문 형식은 **Body → raw → JSON**입니다.
+
+1. **연결 확인** — `GET {{baseUrl}}/health`가 `200 {"status":"ok"}`를 반환하면 서버가 HTTP 요청에 응답하는 상태입니다.
+2. **로그인** — `POST {{baseUrl}}/api/v1/auth/login`에 다음 본문을 보내고 응답의 `accessToken`을 복사합니다.
+
+   ```json
+   {"email":"{{email}}","password":"{{password}}"}
+   ```
+
+3. **직원 검색** — `POST {{baseUrl}}/api/v1/employees/search`의 **Authorization → Bearer Token**에 복사한 값을 붙여 넣습니다. 아래 본문은 Docker(`MS022`) 보유자를 검색합니다.
+
+   ```json
+   {"filters":{"memberSkillIds":["MS022"]},"target":{}}
+   ```
+
+`items`에 조건과 조회 권한에 맞는 직원이 나옵니다. 기술 조건 없이 조회하려면 `{"filters":{},"target":{}}`를 보냅니다. 새 로컬 DB는 배포 서버와 별개이므로 경력을 등록하기 전에는 기술 검색 결과가 비어 있습니다.
+
+### 백엔드 로컬 실행
+
+JDK 17과 Docker Compose를 준비하고 `JevRA-Server/`와 `JevRA-Infra/`를 같은 상위 폴더에 둡니다. 명령은 **Server 저장소 루트**에서 실행합니다.
+
+1. Infra의 환경 파일을 준비합니다. 이미 파일이 있으면 기존 설정을 사용합니다.
+
+   ```bash
+   cp -n ../JevRA-Infra/.env.example ../JevRA-Infra/.env
+   ```
+
+   `.env`에 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`(8자 이상), `JWT_SECRET`(32바이트 이상)을 설정합니다. 서명 키는 `openssl rand -hex 32`로 생성할 수 있습니다. 아래에서 셸로 읽으므로 공백이나 `$`가 포함된 값은 작은따옴표로 감쌉니다.
+
+2. DB를 시작하고 같은 설정으로 서버를 실행합니다. Gradle은 Infra의 `.env`를 자동으로 읽지 않습니다.
+
+   ```bash
+   docker compose --env-file ../JevRA-Infra/.env -f ../JevRA-Infra/compose.yaml up -d --wait postgres neo4j
+   . ../JevRA-Infra/.env
+   export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/${POSTGRES_DB}"
+   export PGUSER="$POSTGRES_USER" PGPASSWORD="$POSTGRES_PASSWORD"
+   export NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD JWT_SECRET ALLOWED_EMAIL_DOMAINS
+   ./gradlew bootRun
+   ```
+
+3. 다른 터미널에서 `curl -fsS http://localhost:8080/health`로 확인합니다. 기동 시 Flyway가 스키마를 적용하고 기본 설정에서 표준 마스터를 채웁니다. 빌드와 테스트는 Docker를 실행한 상태에서 `./gradlew clean build`로 확인할 수 있습니다.
+
+### 선택 사항 · 빈 로컬 DB에서 샘플 검색
+
+경력을 직접 등록하거나 이미 데이터가 있는 서버를 사용한다면 이 단계는 건너뜁니다. 로컬에서 같은 검색 결과를 재현하고 싶을 때만 [가상 직원 명단·경력 원문·저장된 AI 응답](src/main/resources/sample-data)을 적재합니다. 배치는 HR 업로드와 같은 경로로 PostgreSQL에 확정 경력을 저장하고 Neo4j에 관계를 반영합니다. 외부 AI 키는 필요 없습니다.
+
+`../JevRA-Infra/.env`에 `SAMPLE_HR_PASSWORD`를 지정합니다. 위에서 실행한 `bootRun`을 `Ctrl+C`로 종료한 뒤, DB 접속 정보를 내보낸 같은 셸과 디렉터리에서 실행합니다.
 
 ```bash
-# 1. 로컬 DB 실행 (JevRA-Infra 저장소에서, .env 설정 후)
-cd ../JevRA-Infra && docker compose -f compose.yaml up -d && cd -
-
-# 2. 빌드 · 테스트 (Testcontainers가 PostgreSQL 컨테이너를 띄움 → Docker 실행 중이어야 함)
-./gradlew clean build
-
-# 3. 서버 실행 (.env를 자동으로 읽지 않으므로 환경 변수를 명령 앞에 지정)
-SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra \
-PGUSER=jevra \
-PGPASSWORD=your-password \
-NEO4J_PASSWORD=your-neo4j-password \
-JWT_SECRET=local-dev-secret-key-at-least-32-bytes \
+. ../JevRA-Infra/.env
+SAMPLE_HR_PASSWORD="$SAMPLE_HR_PASSWORD" ./gradlew loadSampleData
 ./gradlew bootRun
-
-# 4. 동작 확인 (DB·외부 서비스 연결은 검사하지 않음)
-curl http://localhost:8080/health   # {"status":"ok"}
 ```
 
-- 서버가 뜰 때 Flyway가 마이그레이션을, `standard.yml`이 표준 마스터 seed를 적용합니다.
+빈 DB 기준으로 직원 10명, 프로젝트 참여 23건, 보유 기술 67건이 생깁니다. 로컬 계정 `sample-hr@sk.com`과 지정한 비밀번호로 위 Postman 예제를 실행하면 Docker 보유자 **4명**(`V026`, `V058`, `V460`, `V473`)이 조회됩니다. 같은 DB와 원문 저장 경로로 다시 적재하면 신규 업로드는 0건입니다.
+
+전체 Compose에서도 샘플은 선택입니다. 넣을 때는 원문을 백엔드와 같은 볼륨에 저장하도록 [Infra 설치 가이드](https://github.com/4vanna/JevRA-Infra#getting-started)의 일회성 `sample-load` 명령을 사용합니다. 자연어 챗봇과 새 경력 정규화에 쓰는 AI 키도 해당 가이드에서 설정할 수 있습니다.
+
+#### 직원 명단만 가져오기
+
+`loadEmployees`는 AI 전처리 결과의 사번과 이름을 PostgreSQL에 저장합니다. AI 저장소에서 가상 환경에 `requirements.txt`의 의존성을 설치한 뒤 아래 명령을 실행합니다.
+
+```bash
+# JevRA-AI 루트에서
+python -m src.preprocess.run data/generated/*.md --out out
+```
+
+Flyway가 `employee` 테이블을 만든 뒤 Server 루트에서 같은 DB 설정으로 `./gradlew loadEmployees`를 실행합니다. AI 저장소가 기본 경로와 다르면 `./gradlew loadEmployees --args=/path/to/JevRA-AI`로 지정합니다. 그래프 적재·비교는 `./gradlew loadGraph`, 빈 Neo4j에 정답지를 넣는 검증은 `./gradlew loadGraphGold`를 사용합니다. 직원의 기술 검색에는 PostgreSQL에 저장된 확정 경력이 필요합니다.
 
 ### 환경 변수
 
-| 변수 | 구분 | 값 |
+| 변수 | 구분 | 용도 |
 | --- | --- | --- |
-| `SPRING_DATASOURCE_URL` | 필수 | `jdbc:postgresql://localhost:5432/jevra` |
+| `SPRING_DATASOURCE_URL` | 필수 | PostgreSQL JDBC 주소 |
 | `PGUSER` · `PGPASSWORD` | 필수 | PostgreSQL 계정 |
-| `NEO4J_PASSWORD` | 필수 | Neo4j `neo4j` 계정 비밀번호 (`NEO4J_URI` 기본 `bolt://localhost:7687`) |
+| `NEO4J_PASSWORD` | 필수 | Neo4j 계정 비밀번호. `NEO4J_URI` 기본값은 `bolt://localhost:7687` |
 | `JWT_SECRET` | 필수 | Access 토큰 서명 키 (32바이트 이상) |
-| `AI_SERVER_URL` | 선택 | 기본 `http://localhost:8000` |
-| `AI_NORMALIZE_MODE` | 선택 | `real`(기본) · `mock` (AI 없이 개발) |
-| `SWAGGER_ENABLED` | 선택 | `true`면 `/swagger-ui.html` |
+| `SAMPLE_HR_PASSWORD` | 샘플 배치 | 로컬 시연용 HR 계정을 처음 만들 때 사용할 비밀번호 |
+| `AI_SERVER_URL` | 선택 | AI 서버 주소. 기본값은 `http://localhost:8000` |
+| `AI_NORMALIZE_MODE` | 선택 | `real`(기본) 또는 `mock`(고정 응답으로 정규화 시험) |
+| `SWAGGER_ENABLED` | 선택 | `true`이면 `/swagger-ui.html` 활성화 |
 
-Slack · S3 · CORS · 내부 토큰 등 전체 설정: [docs/configuration.md](docs/configuration.md)
+Slack, S3, CORS, 내부 토큰은 [전체 환경 설정](docs/configuration.md)에서 확인할 수 있습니다.
 
-### 데이터 적재
+### Docker 이미지 단독 실행
 
-#### 검색 가능한 샘플 경력 10명 적재
-
-가상 직원 명단, 경력 MD, 녹화된 AI 응답은 [sample-data](src/main/resources/sample-data)에 있습니다. 배치는 표준 목록 적재가 끝나면 HR 업로드와 같은 경로로 원문과 판정을 저장하고, PostgreSQL 확정 경력과 Neo4j를 채웁니다. 샘플 적재에는 외부 AI 키가 필요하지 않습니다.
-
-로컬 샘플 전용 PostgreSQL과 Neo4j를 실행한 뒤 Server 루트에서 다음을 실행합니다. 비밀번호는 Infra의 `.env`와 맞추세요. 처음 지정한 `SAMPLE_HR_PASSWORD`로 `sample-hr@sk.com`에 로그인할 수 있습니다.
-
-```bash
-export SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/jevra
-export PGUSER=jevra PGPASSWORD=your-postgres-password
-export NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD=your-neo4j-password
-export JWT_SECRET=local-dev-secret-key-at-least-32-bytes
-export SAMPLE_HR_PASSWORD=your-local-sample-password
-./gradlew loadSampleData
-```
-
-정상 종료하면 참여·보유 기술·그래프가 확인된 인원과 신규 업로드 수가 출력됩니다. 같은 DB에서 두 번째로 실행하면 신규 업로드는 0건입니다. 로컬 앱을 컨테이너로 실행한다면 원문 파일도 같은 볼륨에 저장되도록 [Infra 설치 절차](https://github.com/4vanna/JevRA-Infra#getting-started)의 일회성 컨테이너 명령을 사용하세요.
-
-#### 직원 명단만 적재
-
-`loadEmployees`는 AI 전처리 결과의 구성원 ID와 표시 이름을 PostgreSQL에 넣습니다. `loadGraphGold`는 Neo4j 정답 데이터 검증용입니다. 직원의 경력이나 기술로 검색하려면 위의 `loadSampleData`를 사용하세요.
-
-```bash
-# JevRA-AI 루트에서 가상 환경에 requirements.txt를 설치한 뒤 실행
-python -m src.preprocess.run data/generated/*.md --out out
-
-# JevRA-Server 루트에서 위와 같은 DB 환경 변수로 실행
-./gradlew loadEmployees
-```
-
-`loadEmployees`는 Flyway가 만들어 둔 `employee` 테이블을 사용합니다. AI 폴더가 기본 경로와 다르면 `./gradlew loadEmployees --args=/path/to/JevRA-AI`로 지정하세요.
-
-- 그래프 적재·비교: `./gradlew loadGraph` · 정답지 시험 적재: `./gradlew loadGraphGold` (빈 DB)
-
-### Docker로 실행 (3단계 대신)
+로컬 DB를 시작하고 접속 정보를 내보낸 셸에서 실행합니다. 이 예제의 API 주소는 `http://localhost:8083`입니다.
 
 ```bash
 docker build -t jevra-be:local .
 docker run -d --name jevra-be-check -p 8083:8080 \
-  -e SPRING_DATASOURCE_URL=jdbc:postgresql://host.docker.internal:5432/jevra \
-  -e PGUSER=jevra -e PGPASSWORD=your-password \
-  -e NEO4J_URI=bolt://host.docker.internal:7687 -e NEO4J_PASSWORD=your-neo4j-password \
-  -e JWT_SECRET=local-dev-secret-key-at-least-32-bytes \
-  jevra-be:local
-curl http://localhost:8083/health
+  --add-host=host.docker.internal:host-gateway \
+  -e SPRING_DATASOURCE_URL="jdbc:postgresql://host.docker.internal:5432/${POSTGRES_DB}" \
+  -e PGUSER -e PGPASSWORD \
+  -e NEO4J_URI=bolt://host.docker.internal:7687 -e NEO4J_PASSWORD \
+  -e JWT_SECRET jevra-be:local
 ```
+
+기동 후 `curl -fsS http://localhost:8083/health`로 확인하고, 종료하려면 `docker stop jevra-be-check && docker rm jevra-be-check`를 실행합니다.
 
 | 기타 | 내용 |
 | --- | --- |
