@@ -365,6 +365,8 @@ Flyway가 `employee` 테이블을 만든 뒤 Server 루트에서 같은 DB 설�
 | `AI_NORMALIZE_MODE` | 선택 | `real`(기본) 또는 `mock`(고정 응답으로 정규화 시험) |
 | `SWAGGER_ENABLED` | 선택 | `true`이면 `/swagger-ui.html` 활성화 |
 
+외부 유료 AI는 AI 서버에서 호출합니다. 경력 정규화와 후보 평가에는 [Jev (TypeSafe AI)](https://typesafe.ai), 질문 해석과 대체 판정에는 [OpenAI API](https://platform.openai.com)를 사용합니다. 키별 용도와 설정은 [AI 저장소의 실행 안내](https://github.com/4vanna/JevRA-AI#외부-유료-ai-api)에 있습니다.
+
 Slack, S3, CORS, 내부 토큰은 [전체 환경 설정](docs/configuration.md)에서 확인할 수 있습니다.
 
 ### Docker 이미지 단독 실행
