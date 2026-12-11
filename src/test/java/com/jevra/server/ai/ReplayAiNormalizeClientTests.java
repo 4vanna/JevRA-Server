@@ -9,6 +9,7 @@ import java.util.HashSet;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.mock.env.MockEnvironment;
 import tools.jackson.databind.json.JsonMapper;
 
 class ReplayAiNormalizeClientTests {
@@ -36,6 +37,13 @@ class ReplayAiNormalizeClientTests {
                 assertThat(rowIds).contains(mention.rowId());
             });
         }
+    }
+
+    @Test
+    void replayRequiresTheSampleLoadProfile() {
+        assertThatThrownBy(() -> new AiNormalizeConfig().replayAiNormalizeClient(
+                JsonMapper.builder().build(), new MockEnvironment()))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("sample-load");
     }
 
     @Test

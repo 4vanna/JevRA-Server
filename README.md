@@ -327,9 +327,9 @@ JDK 17과 Docker Compose를 준비하고 `JevRA-Server/`와 `JevRA-Infra/`를 �
 
 ### 선택 사항 · 빈 로컬 DB에서 샘플 검색
 
-경력을 직접 등록하거나 이미 데이터가 있는 서버를 사용한다면 이 단계는 건너뜁니다. 로컬에서 같은 검색 결과를 재현하고 싶을 때만 [가상 직원 명단·경력 원문·저장된 AI 응답](src/main/resources/sample-data)을 적재합니다. 배치는 HR 업로드와 같은 경로로 PostgreSQL에 확정 경력을 저장하고 Neo4j에 관계를 반영합니다. 외부 AI 키는 필요 없습니다.
+최초 적재에는 Infra Compose로 시작한 빈 로컬 DB를 사용합니다. 배치는 PostgreSQL의 샘플 허용 설정과 Neo4j 주소를 확인합니다. 경력을 직접 등록하거나 이미 데이터가 있는 서버를 사용한다면 이 단계는 건너뜁니다. 로컬에서 같은 검색 결과를 재현하고 싶을 때만 [가상 직원 명단·경력 원문·저장된 AI 응답](src/main/resources/sample-data)을 적재합니다. 배치는 HR 업로드와 같은 경로로 PostgreSQL에 확정 경력을 저장하고 Neo4j에 관계를 반영합니다. 외부 AI 키는 필요 없습니다.
 
-`../JevRA-Infra/.env`에 `SAMPLE_HR_PASSWORD`를 지정합니다. 위에서 실행한 `bootRun`을 `Ctrl+C`로 종료한 뒤, DB 접속 정보를 내보낸 같은 셸과 디렉터리에서 실행합니다.
+`../JevRA-Infra/.env`에 `SAMPLE_HR_PASSWORD`(8자 이상, UTF-8 기준 최대 72바이트)를 지정합니다. 위에서 실행한 `bootRun`을 `Ctrl+C`로 종료한 뒤, DB 접속 정보를 내보낸 같은 셸과 디렉터리에서 실행합니다.
 
 ```bash
 . ../JevRA-Infra/.env

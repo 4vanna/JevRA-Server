@@ -1,5 +1,6 @@
 package com.jevra.server.sample;
 
+import com.jevra.server.auth.dto.SignupRequest;
 import com.jevra.server.profile.GraphSyncStatus;
 import com.jevra.server.profile.ProfileFileException;
 import com.jevra.server.profile.ProfileFileRepository;
@@ -8,6 +9,7 @@ import com.jevra.server.review.ProfileGraphSyncService;
 import com.jevra.server.user.Role;
 import com.jevra.server.user.User;
 import com.jevra.server.user.UserRepository;
+import jakarta.validation.Validator;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -23,6 +25,7 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.support.TransactionTemplate;
 
 /** 가상 직원 명단과 MD를 실제 HR 업로드 경로에 넣고 확정 경력과 그래프 반영을 확인한다. */
 @Component
@@ -30,7 +33,7 @@ import org.springframework.stereotype.Component;
 public class SampleDataLoader {
 
     private static final Logger log = LoggerFactory.getLogger(SampleDataLoader.class);
-    private static final String HR_EMAIL = "sample-hr@sk.com";
+    static final String HR_EMAIL = "sample-hr@sk.com";
     private final JdbcClient jdbc;
     private final ProfileFileRepository files;
     private final ProfileFileService uploads;
@@ -38,10 +41,12 @@ public class SampleDataLoader {
     private final UserRepository users;
     private final PasswordEncoder encoder;
     private final String password;
+    private final Validator validator;
+    private final TransactionTemplate transactions;
 
     public SampleDataLoader(JdbcClient jdbc, ProfileFileRepository files, ProfileFileService uploads,
             ProfileGraphSyncService graphs, UserRepository users, PasswordEncoder encoder,
-            @Value("${SAMPLE_HR_PASSWORD:}") String password) {
+            Validator validator, TransactionTemplate transactions, @Value("${SAMPLE_HR_PASSWORD:}") String password) {
         this.jdbc = jdbc;
         this.files = files;
         this.uploads = uploads;
@@ -49,19 +54,32 @@ public class SampleDataLoader {
         this.users = users;
         this.encoder = encoder;
         this.password = password;
+        this.validator = validator;
+        this.transactions = transactions;
     }
 
     public void load() throws IOException, InterruptedException {
-        long hrId = hrUser().id();
         String csv = new ClassPathResource("sample-data/employees.csv").getContentAsString(StandardCharsets.UTF_8);
+        List<String[]> roster = csv.lines().skip(1).map(row -> row.split(",", 2)).toList();
+        if (roster.isEmpty()) {
+            throw new IllegalStateException("샘플 명단이 비어 있습니다.");
+        }
+        long hrId = transactions.execute(status -> {
+            for (String[] employee : roster) {
+                int added = jdbc.sql("INSERT INTO employee (id, display_name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING")
+                        .params(employee[0], employee[1]).update();
+                if (added == 0 && !employee[1].equals(jdbc.sql("SELECT display_name FROM employee WHERE id = ? FOR SHARE")
+                        .param(employee[0]).query(String.class).single())) {
+                    throw new IllegalStateException(employee[0] + "의 기존 이름이 샘플과 다릅니다. 별도 로컬 DB를 사용하세요.");
+                }
+            }
+            return hrUser().id();
+        });
         List<String> fileIds = new ArrayList<>();
         int uploaded = 0;
-        for (String row : csv.lines().skip(1).toList()) {
-            String[] cells = row.split(",", 2);
-            String id = cells[0];
+        for (String[] employee : roster) {
+            String id = employee[0];
             byte[] markdown = new ClassPathResource("sample-data/" + id + ".md").getContentAsByteArray();
-            jdbc.sql("INSERT INTO employee (id, display_name) VALUES (?, ?) ON CONFLICT (id) DO NOTHING")
-                    .params(id, cells[1]).update();
             var active = files.findActiveFileForMarkdown(id);
             if (active.isPresent()) {
                 var file = active.get();
@@ -86,9 +104,6 @@ public class SampleDataLoader {
                 fileIds.add(existing);
             }
         }
-        if (fileIds.isEmpty()) {
-            throw new IllegalStateException("샘플 명단이 비어 있습니다.");
-        }
         waitForFiles(fileIds);
         log.info("샘플 {}명 확인 (신규 업로드 {}, 기존 파일 {}), 확정 참여·보유 기술 및 Neo4j 반영 완료",
                 fileIds.size(), uploaded, fileIds.size() - uploaded);
@@ -97,8 +112,9 @@ public class SampleDataLoader {
     private User hrUser() {
         User user = users.findByEmail(HR_EMAIL).orElse(null);
         if (user == null) {
-            if (password.isBlank()) {
-                throw new IllegalStateException("샘플 HR 계정 생성에 SAMPLE_HR_PASSWORD가 필요합니다.");
+            if (!validator.validateValue(SignupRequest.class, "password", password).isEmpty()
+                    || password.getBytes(StandardCharsets.UTF_8).length > 72) {
+                throw new IllegalStateException("SAMPLE_HR_PASSWORD는 8자 이상, UTF-8 기준 72바이트 이하여야 합니다.");
             }
             try {
                 return users.insert(HR_EMAIL, encoder.encode(password), "샘플 HR", Role.HR);
