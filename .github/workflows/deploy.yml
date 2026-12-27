@@ -1,22 +1,24 @@
 name: Deploy backend
 
+# 운영 EKS 클러스터 종료(아카이브) 이후 main 머지 시 자동 배포 실패를 방지하기 위해
+# 수동 실행(workflow_dispatch)으로 전환했습니다.
+# 재배포 시 저장소 Variables(AWS_DEPLOY_ROLE_ARN, ECR_REGISTRY 등)를 등록한 뒤 수동 실행하세요.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   id-token: write
   contents: read
 
 concurrency:
-  group: deploy-p3-4-backend
+  group: deploy-backend
   cancel-in-progress: false
 
 env:
-  AWS_REGION: ap-northeast-2
-  EKS_CLUSTER: skala-pg
-  K8S_NAMESPACE: p3-4
-  ECR_REPOSITORY: teams/p3-4/app
+  AWS_REGION: ${{ vars.AWS_REGION || 'ap-northeast-2' }}
+  EKS_CLUSTER: ${{ vars.EKS_CLUSTER }}
+  K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE }}
+  ECR_REPOSITORY: ${{ vars.ECR_REPOSITORY }}
   SERVICE_NAME: backend
   DEPLOYMENT_NAME: backend
   CONTAINER_NAME: backend
@@ -24,13 +26,15 @@ env:
 jobs:
   deploy:
     runs-on:
-      group: campus-deploy
+      group: ${{ vars.DEPLOY_RUNNER_GROUP || 'self-hosted' }}
       labels: macOS
     timeout-minutes: 30
 
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Configure job environment
         shell: bash
@@ -65,17 +69,19 @@ jobs:
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: arn:aws:iam::881490135253:role/gha-p3-4
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
           role-session-name: gha-backend-${{ github.run_id }}
           aws-region: ${{ env.AWS_REGION }}
 
       - name: Log in to Amazon ECR
         id: ecr
         shell: bash
+        env:
+          ECR_REGISTRY: ${{ vars.ECR_REGISTRY }}
         run: |
           set -euo pipefail
 
-          REGISTRY="881490135253.dkr.ecr.ap-northeast-2.amazonaws.com"
+          REGISTRY="${ECR_REGISTRY:?Set repository variable ECR_REGISTRY}"
 
           aws ecr get-login-password --region "$AWS_REGION" \
             | docker login \
@@ -111,10 +117,11 @@ jobs:
             "deployment/$DEPLOYMENT_NAME" \
             --timeout=5m
 
-      - name: Cleanup Docker credentials
+      - name: Cleanup credentials
         if: always()
         shell: bash
         run: |
+          rm -f -- "${KUBECONFIG:-}"
           if [[ "${DOCKER_CONFIG:-}" == "$RUNNER_TEMP"/docker-config.* ]]; then
             rm -rf -- "$DOCKER_CONFIG"
           fi
