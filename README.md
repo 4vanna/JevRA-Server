@@ -12,7 +12,7 @@
 [![Neo4j](https://img.shields.io/badge/Neo4j-5-4581C3?logo=neo4j&logoColor=white)](https://neo4j.com/)
 [![Docker](https://img.shields.io/badge/Docker-Image-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 
-[🤖 AI](https://github.com/4vanna/JevRA-AI) · [📂 프론트엔드](https://github.com/4vanna/JevRA-Client) · [☸️ 배포 아키텍처](#배포-아키텍처-aws-eks) · [📘 API 상세](docs/api.md) · [🗂️ ERD](docs/erd/jevra-erd-v3.png)
+[🤖 AI](https://github.com/4vanna/JevRA-AI) · [📂 프론트엔드](https://github.com/4vanna/JevRA-Client) · [☸️ 인프라 · Cypher 시드](https://github.com/4vanna/JevRA-Infra-Public) · [📘 API 상세](docs/api.md) · [🗂️ ERD](docs/erd/jevra-erd-v3.png)
 
 </div>
 
@@ -36,7 +36,7 @@
 | **JevRA Server (이 저장소)** | API · 인증·권한 · RDS(PostgreSQL)·Neo4j 저장 · 경력 파일 · Slack 알림 |
 | [AI](https://github.com/4vanna/JevRA-AI) | 정규화 · 챗봇 에이전트 (클러스터 내부 `ai:8000`) |
 | [프론트엔드](https://github.com/4vanna/JevRA-Client) | Electron 앱 화면 |
-| 인프라 (비공개) | EKS 공용 리소스(Ingress · Neo4j StatefulSet) · 운영 점검 · 배포 자동화 (아래 [배포 아키텍처](#배포-아키텍처-aws-eks) 참고) |
+| [인프라 · Cypher 시드](https://github.com/4vanna/JevRA-Infra-Public) | EKS 공용 리소스(Ingress · Neo4j StatefulSet) · 풀스택 Compose · 단독 Neo4j 시드 ([배포 아키텍처](#배포-아키텍처-aws-eks) 참고) |
 
 <br />
 
@@ -240,7 +240,7 @@
 
 ## 배포 아키텍처 (AWS EKS)
 
-인프라 운영 저장소는 네트워크·운영 설정 보안상 비공개로 유지하며, 실제 클러스터 배포 구조와 경계를 아래에 정리합니다.
+인프라 원본 운영 저장소는 보안상 비공개로 유지하며, 정제된 매니페스트·풀스택 Compose·단독 Neo4j 시드는 [JevRA-Infra-Public](https://github.com/4vanna/JevRA-Infra-Public)에 공개되어 있습니다. 실제 클러스터 배포 구조와 경계는 아래와 같습니다.
 
 ```text
           허용 네트워크 IP 화이트리스트 · TLS 종료 (NGINX Ingress)
