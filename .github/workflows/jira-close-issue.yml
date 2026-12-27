@@ -13,12 +13,25 @@ concurrency:
 
 jobs:
   close:
+    if: contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/github-script@v7
+      - name: Authorize actor
+        id: authz
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
+              owner, repo, username: context.actor,
+            });
+            core.setOutput('allowed', String(['admin', 'maintain', 'write'].includes(data.permission)));
+      - name: Transition Jira issue
+        if: steps.authz.outputs.allowed == 'true'
+        uses: actions/github-script@v7
         env:
-          JIRA_BASE: https://jevra.atlassian.net
+          JIRA_BASE: ${{ vars.JIRA_BASE }}
           SUMMARY_PREFIX: '[BE] '
           JIRA_LABEL: be
           BASE_BRANCH: develop
@@ -27,13 +40,19 @@ jobs:
         with:
           script: |
             const { owner, repo } = context.repo;
+            const env = process.env;
+            if (!env.JIRA_BASE) {
+              core.info('Repository variable JIRA_BASE is not set; skipping Jira close sync.');
+              return;
+            }
             const { data: issue } = await github.rest.issues.get({ owner, repo, issue_number: context.payload.issue.number });
             if (issue.pull_request || issue.state !== 'closed' || issue.state_reason !== 'completed') return;
             const key = issue.title.match(/\bJEV-\d+\b/)?.[0];
             if (!key) return;
-            const env = process.env;
             const marker = '<!-- jevra-jira-close -->';
             const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: issue.number, per_page: 100 });
+            const linked = comments.some(c => c.user?.login === 'github-actions[bot]' && c.body.includes('<!-- jevra-jira-link -->') && c.body.includes(`[${key}]`));
+            if (!linked) return;
             const previous = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body.includes(marker));
             const post = async body => {
               const text = `${marker}\n${body}`;

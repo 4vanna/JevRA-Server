@@ -200,11 +200,11 @@ HR이 `POST /api/v1/admin/users`로 미리 등록한 계정만 Slack으로 로�
 4. `POST /api/v1/auth/slack` `{code, redirectUri, nonce}`로 토큰을 받습니다. `redirectUri`는 2번에서 쓴 값과 글자까지 같아야 합니다.
 
 허용 `redirectUri`는 서버 `SLACK_ALLOWED_REDIRECT_URIS`와 Slack App의 **OAuth & Permissions → Redirect URLs** 양쪽에 똑같이 등록돼 있어야 합니다.
-운영 기본값은 `https://p3-4.skala-ai.com/auth/slack/callback`, `http://localhost:5173/auth/slack/callback`입니다.
+운영 기본값 예시는 `https://api.example.com/auth/slack/callback`, `http://localhost:5173/auth/slack/callback`입니다.
 
-- **Electron 앱:** 인가 화면을 기본 브라우저로 엽니다. Slack이 브라우저를 `https://p3-4.skala-ai.com/auth/slack/callback?code=…&state=…`로 보내면
+- **Electron 앱:** 인가 화면을 기본 브라우저로 엽니다. Slack이 브라우저를 `https://api.example.com/auth/slack/callback?code=…&state=…`로 보내면
   서버 중계 페이지가 받은 쿼리를 그대로 붙여 `jevra://auth/slack/callback?code=…&state=…`로 앱을 엽니다(아래 표). 앱은 여기서 `code`·`state`를 꺼내 쓰고,
-  `POST /api/v1/auth/slack`의 `redirectUri`는 그대로 `https://p3-4.skala-ai.com/auth/slack/callback`을 보냅니다.
+  `POST /api/v1/auth/slack`의 `redirectUri`는 그대로 `https://api.example.com/auth/slack/callback`을 보냅니다.
 - **웹 개발 서버(`localhost:5173`):** 클라이언트는 해시 라우터라서 `/auth/slack/callback`도 `index.html`이 열립니다. 앱이 처음 뜰 때 `window.location.pathname`·`search`에서 `code`·`state`를 읽어 처리하세요.
 
 | 상태 | 의미 |
@@ -308,5 +308,5 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 ## 스코프 및 구현 기준 메모 (WBS)
 
 - **`4.1.4` 운영 데이터 (배정·투입률·WBS·수요·HR 목표):** 별도 운영 시스템 원천 데이터가 없는 PoC 범위에 따라, **확정 프로젝트 참여 이력(`project_participation`)의 진행 여부(`is_current`)와 종료일 기반 가용성 추정**으로 대체 구현했습니다 (`GET /api/v1/availability/employees`, 챗봇 `available_staff`·`short_term_support`, `POST /api/v1/employees/search` `availability`).
-- **`4.2.9` FE 배포 방식 (확정 반영 대기):** 현재 `JevRA-Infra` Ingress(`https://p3-4.skala-ai.com`)는 백엔드 `/api`·`/health`만 노출하며, `JevRA-Client`는 Electron(`app://jevra` CORS 기본 허용)과 웹 컨테이너(`Dockerfile`/`nginx.conf`) 구성을 병행 중입니다. 최종 배포 방식(Electron 데스크톱 앱 vs 웹 EKS/Ingress)은 팀 합의 확정 시 WBS·Notion에 함께 반영합니다.
+- **`4.2.9` FE 배포 방식 (확정 반영 대기):** 현재 `JevRA-Infra` Ingress(`https://api.example.com`)는 백엔드 `/api`·`/health`만 노출하며, `JevRA-Client`는 Electron(`app://jevra` CORS 기본 허용)과 웹 컨테이너(`Dockerfile`/`nginx.conf`) 구성을 병행 중입니다. 최종 배포 방식(Electron 데스크톱 앱 vs 웹 EKS/Ingress)은 팀 합의 확정 시 WBS·Notion에 함께 반영합니다.
 

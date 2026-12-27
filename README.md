@@ -277,7 +277,7 @@ JevRA-Server/
 
 | 사용할 환경 | API 기본 주소 (`baseUrl`) | 준비 |
 | --- | --- | --- |
-| 팀 배포 서버 | `https://p3-4.skala-ai.com` | 판교 캠퍼스 네트워크 · 기존 JevRA 계정 |
+| 배포 서버 예시 | `https://api.example.com` | 운영 클러스터 Ingress · 등록된 JevRA 계정 |
 | 백엔드 로컬 개발 | `http://localhost:8080` | 아래 [백엔드 로컬 실행](#백엔드-로컬-실행) |
 | 웹·백엔드·AI 전체 로컬 실행 | `http://localhost:8081` | 웹은 `http://localhost:3001`, AI는 `http://localhost:8002`. [Infra 설치 가이드](https://github.com/4vanna/JevRA-Infra#getting-started) |
 
