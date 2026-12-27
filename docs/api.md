@@ -308,5 +308,5 @@ API 메서드에 `@PreAuthorize`를 붙여 역할별로 막습니다.
 ## 스코프 및 구현 기준 메모 (WBS)
 
 - **`4.1.4` 운영 데이터 (배정·투입률·WBS·수요·HR 목표):** 별도 운영 시스템 원천 데이터가 없는 PoC 범위에 따라, **확정 프로젝트 참여 이력(`project_participation`)의 진행 여부(`is_current`)와 종료일 기반 가용성 추정**으로 대체 구현했습니다 (`GET /api/v1/availability/employees`, 챗봇 `available_staff`·`short_term_support`, `POST /api/v1/employees/search` `availability`).
-- **`4.2.9` FE 배포 방식 (확정 반영 대기):** 현재 `JevRA-Infra` Ingress(`https://api.example.com`)는 백엔드 `/api`·`/health`만 노출하며, `JevRA-Client`는 Electron(`app://jevra` CORS 기본 허용)과 웹 컨테이너(`Dockerfile`/`nginx.conf`) 구성을 병행 중입니다. 최종 배포 방식(Electron 데스크톱 앱 vs 웹 EKS/Ingress)은 팀 합의 확정 시 WBS·Notion에 함께 반영합니다.
+- **`4.2.9` FE 배포 방식 (확정 반영 대기):** 현재 운영 클러스터 Ingress(`https://api.example.com`)는 백엔드 `/api`·`/health`만 노출하며, `JevRA-Client`는 Electron(`app://jevra` CORS 기본 허용)과 웹 컨테이너(`Dockerfile`/`nginx.conf`) 구성을 병행 중입니다. 최종 배포 방식(Electron 데스크톱 앱 vs 웹 EKS/Ingress)은 팀 합의 확정 시 WBS·Notion에 함께 반영합니다.
 

@@ -12,7 +12,7 @@
 [![Neo4j](https://img.shields.io/badge/Neo4j-5-4581C3?logo=neo4j&logoColor=white)](https://neo4j.com/)
 [![Docker](https://img.shields.io/badge/Docker-Image-2496ED?logo=docker&logoColor=white)](https://www.docker.com/)
 
-[🤖 AI](https://github.com/4vanna/JevRA-AI) · [📂 프론트엔드](https://github.com/4vanna/JevRA-Client) · [☸️ 인프라](https://github.com/4vanna/JevRA-Infra) · [📘 API 상세](docs/api.md) · [🗂️ ERD](docs/erd/jevra-erd-v3.png)
+[🤖 AI](https://github.com/4vanna/JevRA-AI) · [📂 프론트엔드](https://github.com/4vanna/JevRA-Client) · [☸️ 배포 아키텍처](#배포-아키텍처-aws-eks) · [📘 API 상세](docs/api.md) · [🗂️ ERD](docs/erd/jevra-erd-v3.png)
 
 </div>
 
@@ -36,7 +36,7 @@
 | **JevRA Server (이 저장소)** | API · 인증·권한 · RDS(PostgreSQL)·Neo4j 저장 · 경력 파일 · Slack 알림 |
 | [AI](https://github.com/4vanna/JevRA-AI) | 정규화 · 챗봇 에이전트 (클러스터 내부 `ai:8000`) |
 | [프론트엔드](https://github.com/4vanna/JevRA-Client) | Electron 앱 화면 |
-| [인프라](https://github.com/4vanna/JevRA-Infra) | Ingress · Neo4j · 로컬 Compose |
+| 인프라 (비공개) | EKS 공용 리소스(Ingress · Neo4j StatefulSet) · 운영 점검 · 배포 자동화 (아래 [배포 아키텍처](#배포-아키텍처-aws-eks) 참고) |
 
 <br />
 
@@ -218,7 +218,7 @@
 | 스키마 | Flyway `V1`~`V14` · 기존 RDS는 `V1`을 baseline으로 기록 후 `V2`부터 적용 |
 | 테스트 | Testcontainers PostgreSQL(pgvector)로 마이그레이션까지 함께 검증 |
 | 이미지 | 멀티 스테이지 · 레이어 분리 · 비루트 사용자(`app`) 실행 |
-| 배포 | `main` 머지 → 캠퍼스 runner · OIDC → ECR → `k8s/backend.yaml` apply → rollout 확인 |
+| 배포 | `deploy.yml` (OIDC → ECR → `k8s/backend.yaml` apply → rollout 확인, 클러스터 아카이브 이후 `workflow_dispatch` 수동 전환) |
 | Secret | `rds-credentials` · `db-secret` · `jwt-secret` · `slack-secret`는 포털에서 생성 (Git에 없음) |
 
 </details>
@@ -235,6 +235,38 @@
 | Docs | springdoc-openapi (Swagger UI) |
 | Quality | JUnit 5 · Testcontainers (PostgreSQL · Neo4j) |
 | Infra / Collaboration | Docker · AWS EKS · Amazon ECR · GitHub Actions (PR 빌드·배포·Jira 연동) |
+
+<br />
+
+## 배포 아키텍처 (AWS EKS)
+
+인프라 운영 저장소는 네트워크·운영 설정 보안상 비공개로 유지하며, 실제 클러스터 배포 구조와 경계를 아래에 정리합니다.
+
+```text
+          허용 네트워크 IP 화이트리스트 · TLS 종료 (NGINX Ingress)
+                                │
+                      public-nginx Ingress
+         ┌──────────────────────┼──────────────────────────┐
+         │ /                    │ /api · /health           │ /swagger-ui · /v3/api-docs
+         │                      │ /auth/slack/callback     │ (BE HTTP Basic Auth)
+         ▼                      │ /open                    │
+     landing:80                 ▼                          ▼
+   (안내 랜딩 페이지)       backend:8080 ◀─────────────────┘
+                                │
+             ┌──────────────────┼──────────────────┬──────────────────┐
+             ▼                  ▼                  ▼                  ▼
+         ai:8000           neo4j:7687        RDS (PostgreSQL)   Amazon S3 (IRSA)
+       (ClusterIP)       (StatefulSet,       (Private Subnet,    (경력 MD 원본,
+       외부 미노출)        gp3 PVC 5Gi)        Flyway V1~V14)     장기 키 없음)
+```
+
+| 영역 | 설계 원칙 |
+| --- | --- |
+| **배포 경계 분리** | 공용 리소스(Ingress · Neo4j StatefulSet)와 앱 Deployment(`k8s/backend.yaml`, `JevRA-AI/k8s/ai.yaml`)를 분리해 각 저장소가 자신의 서비스만 롤아웃 |
+| **키 없는 배포 (OIDC)** | GitHub Actions OIDC로 AWS 배포 역할을 임시 위임받아 ECR 빌드·푸시 후 EKS에 적용 (장기 AWS Access Key 미저장) |
+| **최소 노출 · 인증** | AI(`ai:8000`)와 Neo4j(`neo4j:7687`)는 클러스터 내부 전용(`ClusterIP`), RDS는 프라이빗 서브넷, Swagger는 DB 활성 계정 기반 HTTP Basic Auth로 보호 |
+| **시크릿 격리** | `rds-credentials` · `db-secret` · `jwt-secret` · `slack-secret`는 클러스터에서만 관리하며 Git에 커밋하지 않음 |
+| **아카이브 상태** | 운영 클러스터 종료 이후 불필요한 실패를 막기 위해 [`deploy.yml`](.github/workflows/deploy.yml)은 수동 실행(`workflow_dispatch`)으로 전환 |
 
 <br />
 
@@ -264,6 +296,9 @@ JevRA-Server/
 ├─ src/test/          # 단위 · 통합 테스트 (Testcontainers)
 ├─ docs/              # API 상세 · 설정 · ERD
 ├─ k8s/backend.yaml   # 쿠버네티스 배포
+├─ postgres/init/     # 로컬 PostgreSQL 초기화 (pgvector 확장)
+├─ compose.yaml       # 로컬 DB 실행 (PostgreSQL 17 · Neo4j 5.26)
+├─ .env.example       # 로컬 실행 환경 변수 예시
 ├─ .github/           # 워크플로 · 이슈·PR 템플릿 · Git 규칙
 ├─ Dockerfile
 └─ build.gradle
@@ -279,7 +314,7 @@ JevRA-Server/
 | --- | --- | --- |
 | 배포 서버 예시 | `https://api.example.com` | 운영 클러스터 Ingress · 등록된 JevRA 계정 |
 | 백엔드 로컬 개발 | `http://localhost:8080` | 아래 [백엔드 로컬 실행](#백엔드-로컬-실행) |
-| 웹·백엔드·AI 전체 로컬 실행 | `http://localhost:8081` | 웹은 `http://localhost:3001`, AI는 `http://localhost:8002`. [Infra 설치 가이드](https://github.com/4vanna/JevRA-Infra#getting-started) |
+| AI · 프론트엔드 연동 | `http://localhost:8080` (BE) / `http://localhost:8000` (AI) / `http://localhost:5173` (FE) | 각 저장소 README 순서대로 실행 ([AI](https://github.com/4vanna/JevRA-AI#getting-started) · [프론트엔드](https://github.com/4vanna/JevRA-Client#getting-started)) |
 
 **배포 서버를 이용할 때는 설치나 샘플 적재가 필요 없습니다.** 로그인한 계정의 권한으로 그 서버에 저장된 경력을 검색합니다.
 
@@ -302,44 +337,44 @@ Postman 환경에 `baseUrl`과 기존 계정의 `email`, `password`를 설정합
 
 ### 백엔드 로컬 실행
 
-JDK 17과 Docker Compose를 준비하고 `JevRA-Server/`와 `JevRA-Infra/`를 같은 상위 폴더에 둡니다. 명령은 **Server 저장소 루트**에서 실행합니다.
+JDK 17과 Docker Compose를 준비합니다. 모든 명령은 **Server 저장소 루트**에서 단독으로 실행할 수 있습니다.
 
-1. Infra의 환경 파일을 준비합니다. 이미 파일이 있으면 기존 설정을 사용합니다.
+1. 환경 파일을 준비합니다. 이미 파일이 있으면 기존 설정을 사용합니다.
 
    ```bash
-   cp -n ../JevRA-Infra/.env.example ../JevRA-Infra/.env
+   cp -n .env.example .env
    ```
 
    `.env`에 `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `NEO4J_PASSWORD`(8자 이상), `JWT_SECRET`(32바이트 이상)을 설정합니다. 서명 키는 `openssl rand -hex 32`로 생성할 수 있습니다. 아래에서 셸로 읽으므로 공백이나 `$`가 포함된 값은 작은따옴표로 감쌉니다.
 
-2. DB를 시작하고 같은 설정으로 서버를 실행합니다. Gradle은 Infra의 `.env`를 자동으로 읽지 않습니다.
+2. DB(PostgreSQL + Neo4j)를 시작하고 같은 설정으로 서버를 실행합니다. Gradle은 `.env`를 자동으로 읽지 않습니다.
 
    ```bash
-   docker compose --env-file ../JevRA-Infra/.env -f ../JevRA-Infra/compose.yaml up -d --wait postgres neo4j
-   . ../JevRA-Infra/.env
+   docker compose up -d --wait postgres neo4j
+   . ./.env
    export SPRING_DATASOURCE_URL="jdbc:postgresql://localhost:5432/${POSTGRES_DB}"
    export PGUSER="$POSTGRES_USER" PGPASSWORD="$POSTGRES_PASSWORD"
    export NEO4J_URI=bolt://localhost:7687 NEO4J_PASSWORD JWT_SECRET ALLOWED_EMAIL_DOMAINS
    ./gradlew bootRun
    ```
 
-3. 다른 터미널에서 `curl -fsS http://localhost:8080/health`로 확인합니다. 기동 시 Flyway가 스키마를 적용하고 기본 설정에서 표준 마스터를 채웁니다. 빌드와 테스트는 Docker를 실행한 상태에서 `./gradlew clean build`로 확인할 수 있습니다.
+3. 다른 터미널에서 `curl -fsS http://localhost:8080/health`로 확인합니다. 기동 시 Flyway가 스키마를 적용하고 기본 설정에서 표준 마스터를 채웁니다. Neo4j Browser는 `http://localhost:7474`에서 확인할 수 있으며, 빌드와 테스트는 Docker를 실행한 상태에서 `./gradlew clean build`로 확인할 수 있습니다.
 
 ### 선택 사항 · 빈 로컬 DB에서 샘플 검색
 
-최초 적재에는 Infra Compose로 시작한 빈 로컬 DB를 사용합니다. 배치는 PostgreSQL의 샘플 허용 설정과 Neo4j 주소를 확인합니다. 경력을 직접 등록하거나 이미 데이터가 있는 서버를 사용한다면 이 단계는 건너뜁니다. 로컬에서 같은 검색 결과를 재현하고 싶을 때만 [가상 직원 명단·경력 원문·저장된 AI 응답](src/main/resources/sample-data)을 적재합니다. 배치는 HR 업로드와 같은 경로로 PostgreSQL에 확정 경력을 저장하고 Neo4j에 관계를 반영합니다. 외부 AI 키는 필요 없습니다.
+최초 적재에는 이 저장소의 `compose.yaml`로 시작한 빈 로컬 DB를 사용합니다. 배치는 PostgreSQL의 샘플 허용 설정(`jevra.allow_sample_load=on`)과 Neo4j 주소를 확인합니다. 경력을 직접 등록하거나 이미 데이터가 있는 서버를 사용한다면 이 단계는 건너뜁니다. 로컬에서 같은 검색 결과를 재현하고 싶을 때만 [가상 직원 명단·경력 원문·저장된 AI 응답](src/main/resources/sample-data)을 적재합니다. 배치는 HR 업로드와 같은 경로로 PostgreSQL에 확정 경력을 저장하고 Neo4j에 관계를 반영합니다. 외부 AI 키는 필요 없습니다.
 
-`../JevRA-Infra/.env`에 `SAMPLE_HR_PASSWORD`(8자 이상, UTF-8 기준 최대 72바이트)를 지정합니다. 위에서 실행한 `bootRun`을 `Ctrl+C`로 종료한 뒤, DB 접속 정보를 내보낸 같은 셸과 디렉터리에서 실행합니다.
+`.env`에 `SAMPLE_HR_PASSWORD`(8자 이상, UTF-8 기준 최대 72바이트)를 지정합니다. 위에서 실행한 `bootRun`을 `Ctrl+C`로 종료한 뒤, DB 접속 정보를 내보낸 같은 셸과 디렉터리에서 실행합니다.
 
 ```bash
-. ../JevRA-Infra/.env
+. ./.env
 SAMPLE_HR_PASSWORD="$SAMPLE_HR_PASSWORD" ./gradlew loadSampleData
 ./gradlew bootRun
 ```
 
 빈 DB 기준으로 직원 10명, 프로젝트 참여 23건, 보유 기술 67건이 생깁니다. 로컬 계정 `sample-hr@sk.com`과 지정한 비밀번호로 위 Postman 예제를 실행하면 Docker 보유자 **4명**(`V026`, `V058`, `V460`, `V473`)이 조회됩니다. 같은 DB와 원문 저장 경로로 다시 적재하면 신규 업로드는 0건입니다.
 
-전체 Compose에서도 샘플은 선택입니다. 넣을 때는 원문을 백엔드와 같은 볼륨에 저장하도록 [Infra 설치 가이드](https://github.com/4vanna/JevRA-Infra#getting-started)의 일회성 `sample-load` 명령을 사용합니다. 자연어 챗봇과 새 경력 정규화에 쓰는 AI 키도 해당 가이드에서 설정할 수 있습니다.
+로컬 DB와 데이터를 정리하려면 `docker compose down`(볼륨 유지) 또는 `docker compose down -v`(볼륨 삭제)를 사용합니다. 자연어 챗봇과 새 경력 정규화에 쓰는 AI 키 설정은 [AI 저장소의 실행 안내](https://github.com/4vanna/JevRA-AI#외부-유료-ai-api)를 참고하세요.
 
 #### 직원 명단만 가져오기
 
@@ -388,7 +423,7 @@ docker run -d --name jevra-be-check -p 8083:8080 \
 | 기타 | 내용 |
 | --- | --- |
 | PR 검사 | `develop`·`main` 대상 PR마다 `./gradlew build` |
-| 배포 | `main` 머지 → ECR 이미지 → EKS `backend` Deployment |
+| 배포 | 수동 실행(`workflow_dispatch`, 과거 `main` 머지 자동 배포) → ECR 이미지 → EKS `backend` Deployment |
 
 <br />
 

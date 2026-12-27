@@ -32,7 +32,7 @@ class SampleDatabaseGuard implements FlywayMigrationStrategy {
         if (!isLocalGraph(neo4jUri) || !db.sql("""
                 SELECT current_setting('jevra.allow_sample_load', true) IS NOT DISTINCT FROM 'on'
                 """).query(Boolean.class).single()) {
-            throw new IllegalStateException("샘플은 JevRA-Infra의 샘플 적재가 허용된 로컬 PostgreSQL과 Neo4j에서만 실행할 수 있습니다.");
+            throw new IllegalStateException("샘플은 compose.yaml의 샘플 적재가 허용된 로컬 PostgreSQL과 Neo4j에서만 실행할 수 있습니다.");
         }
         // 이전 버전 또는 빈 DB에서도 기존 데이터를 먼저 확인한 뒤에만 마이그레이션한다.
         if (hasTable(db, "users") && !db.sql("SELECT EXISTS (SELECT 1 FROM users WHERE email = ?)")

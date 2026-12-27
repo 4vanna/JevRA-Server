@@ -1,8 +1,10 @@
 name: Deploy backend
 
+# 운영 EKS 클러스터 종료(아카이브) 이후 main 머지 시 자동 배포 실패를 방지하기 위해
+# 수동 실행(workflow_dispatch)으로 전환했습니다.
+# 재배포 시 저장소 Variables(AWS_DEPLOY_ROLE_ARN, ECR_REGISTRY 등)를 등록한 뒤 수동 실행하세요.
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   id-token: write

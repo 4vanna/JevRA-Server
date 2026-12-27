@@ -114,8 +114,8 @@ spec:
                   name: ai-secret
                   key: BE_STANDARDS_TOKEN
                   optional: true
-            # 연동 테스트용 Swagger UI 활성화 (외부 차단은 JevRA-Infra/base/swagger-ingress.yaml 캠퍼스 IP 화이트리스트,
-            # 캠퍼스 내 타 팀 차단은 아래 SWAGGER_AUTH_ENABLED=true의 Spring Security HTTP Basic Auth로 처리)
+            # 연동 테스트용 Swagger UI 활성화 (외부 차단은 클러스터 Ingress IP 화이트리스트,
+            # 내부 타 팀 차단은 아래 SWAGGER_AUTH_ENABLED=true의 Spring Security HTTP Basic Auth로 처리)
             - name: SWAGGER_ENABLED
               value: "true"
             # 기존 활성 JevRA DB 계정(이메일·비밀번호)으로 Swagger 접근을 보호한다. 특정 팀원만 허용하려면 SWAGGER_ALLOWED_EMAILS 추가.
