@@ -1,8 +1,7 @@
-# skala-pg / p3-4 배포용 backend 매니페스트.
-# image 의 __IMAGE__ 는 deploy workflow 가 ECR 이미지 주소(teams/p3-4/app:backend-<sha>)로 치환한다.
+# EKS 배포용 backend 매니페스트.
+# image 의 __IMAGE__ 는 deploy workflow 가 ECR 이미지 주소(<ECR_REGISTRY>/<ECR_REPOSITORY>:backend-<sha>)로 치환한다.
 # ECR 은 노드 IAM 권한으로 pull 하므로 imagePullSecrets 를 쓰지 않는다.
-# 아래 secretKeyRef 의 Secret(rds-credentials, db-secret, jwt-secret)은 팀이 직접 만들 수 없으므로
-# 팀 프로젝트 포털에서 p3-4 Namespace 에 생성 신청해야 한다.
+# 아래 secretKeyRef 의 Secret(rds-credentials, db-secret, jwt-secret)은 클러스터 대상 Namespace 에 사전 생성해야 한다.
 # S3 는 포털이 만든 ServiceAccount s3-access(IRSA)와 ConfigMap s3-config(S3_BUCKET)를 쓴다. 액세스 키는 없다.
 apiVersion: apps/v1
 kind: Deployment
@@ -81,11 +80,11 @@ spec:
                   name: slack-secret
                   key: SLACK_CLIENT_SECRET
                   optional: true
-            # SKALA 워크스페이스만 허용
+            # 허용 Slack 워크스페이스 ID (운영 배포 시 실제 워크스페이스 ID로 설정)
             - name: SLACK_ALLOWED_TEAM_ID
-              value: "T089ENT4A2D"
+              value: ""
             - name: SLACK_ALLOWED_REDIRECT_URIS
-              value: "https://p3-4.skala-ai.com/auth/slack/callback,http://localhost:5173/auth/slack/callback"
+              value: "https://api.example.com/auth/slack/callback,http://localhost:5173/auth/slack/callback"
             # Slack Bot 알림 (#167, JEV-240). 포털 slack-secret 생성 전까지 mock 유지.
             - name: SLACK_NOTIFY_MODE
               value: "mock"
@@ -98,7 +97,7 @@ spec:
             - name: SLACK_HR_REVIEW_CHANNEL_ID
               value: ""
             - name: FRONTEND_BASE_URL
-              value: "https://p3-4.skala-ai.com"
+              value: "https://api.example.com"
             # 운영 API는 Electron 배포 앱(app://jevra)만 허용 (#165, JEV-238).
             # localhost:5173 을 열어 두면 앱에서 꺼낸 화면을 브라우저(개발자 도구 사용 가능)로 띄워 운영 API를 쓸 수 있다.
             # 로컬 개발은 application.properties 기본값(app://jevra,http://localhost:5173)을 그대로 쓴다.
@@ -115,14 +114,14 @@ spec:
                   name: ai-secret
                   key: BE_STANDARDS_TOKEN
                   optional: true
-            # 연동 테스트용 Swagger UI 활성화 (외부 차단은 JevRA-Infra/base/swagger-ingress.yaml 캠퍼스 IP 화이트리스트,
-            # 캠퍼스 내 타 팀 차단은 아래 SWAGGER_AUTH_ENABLED=true의 Spring Security HTTP Basic Auth로 처리)
+            # 연동 테스트용 Swagger UI 활성화 (외부 차단은 클러스터 Ingress IP 화이트리스트,
+            # 내부 타 팀 차단은 아래 SWAGGER_AUTH_ENABLED=true의 Spring Security HTTP Basic Auth로 처리)
             - name: SWAGGER_ENABLED
               value: "true"
             # 기존 활성 JevRA DB 계정(이메일·비밀번호)으로 Swagger 접근을 보호한다. 특정 팀원만 허용하려면 SWAGGER_ALLOWED_EMAILS 추가.
             - name: SWAGGER_AUTH_ENABLED
               value: "true"
-            # TLS 종료 Ingress(https://p3-4.skala-ai.com) 뒤에서 OpenAPI 서버 URL·리다이렉트가 http://로 내려가 Mixed Content가 발생하지 않도록 설정
+            # TLS 종료 Ingress(https://api.example.com) 뒤에서 OpenAPI 서버 URL·리다이렉트가 http://로 내려가 Mixed Content가 발생하지 않도록 설정
             - name: SERVER_FORWARD_HEADERS_STRATEGY
               value: framework
           ports:

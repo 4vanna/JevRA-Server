@@ -1,5 +1,5 @@
 # standard.yml — 프로필 변형 생성 및 종속 생성 기준값
-# Confluence 데이터 정리(v 3.0): https://jevra.atlassian.net/wiki/spaces/4/pages/12058626/v+3.0
+# 데이터 정리(v 3.0) 기준 표준 엔티티 마스터
 #   client          고객사 (id, client, legal_name, english_abbreviation, group_name)
 #   project         프로젝트 (id, name, program_key, business_type, stage, project_year, is_internal)
 #                   기간 (start_date, end_date, YYYY-MM), 가상 생성용 기술 ID 목록 (skill_ids)
@@ -23077,7 +23077,7 @@ project:
   is_internal: false
   skill_ids: [S070, S516, S524, S530]
 - id: P2155
-  name: 25년_ICT Cloud PM팀_활동관리
+  name: 25년_클라우드PM팀_사내운영활동
   program_key: C80_IN01
   business_type: 운영
   stage:
@@ -23087,7 +23087,7 @@ project:
   is_internal: true
   skill_ids: []
 - id: P2156
-  name: 25년_AI Architect팀_활동관리
+  name: 25년_AI아키텍처팀_사내운영활동
   program_key: C80_IN02
   business_type: 운영
   stage:
@@ -23097,7 +23097,7 @@ project:
   is_internal: true
   skill_ids: []
 - id: P2157
-  name: 25년 제조서비스 활동관리
+  name: 25년 제조솔루션 사내운영활동
   program_key: C80_IN03
   business_type: 운영
   stage:
@@ -23157,7 +23157,7 @@ project:
   is_internal: true
   skill_ids: []
 - id: P2163
-  name: 26년_ICT Cloud PM팀_활동관리
+  name: 26년_클라우드PM팀_사내운영활동
   program_key: C80_IN01
   business_type: 운영
   stage:
@@ -23167,7 +23167,7 @@ project:
   is_internal: true
   skill_ids: []
 - id: P2164
-  name: 26년_AI Architect팀_활동관리
+  name: 26년_AI아키텍처팀_사내운영활동
   program_key: C80_IN02
   business_type: 운영
   stage:
@@ -23177,7 +23177,7 @@ project:
   is_internal: true
   skill_ids: []
 - id: P2165
-  name: 26년 제조서비스 활동관리
+  name: 26년 제조솔루션 사내운영활동
   program_key: C80_IN03
   business_type: 운영
   stage:
